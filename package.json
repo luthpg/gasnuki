@@ -1,32 +1,64 @@
 {
   "name": "@ciderjs/gasnuki",
-  "version": "0.5.8",
+  "version": "0.5.9",
   "description": "Type definitions and utilities for Google Apps Script client-side API",
-  "main": "dist/index.mjs",
+  "main": "dist/index.cjs",
+  "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "files": [
+    "dist",
+    "README.ja.md"
+  ],
+  "sideEffects": [
+    "./dist/cli.mjs",
+    "./dist/cli.cjs"
+  ],
+  "engines": {
+    "node": ">=22.12.0"
+  },
   "bin": {
     "gasnuki": "dist/cli.mjs"
   },
   "exports": {
     ".": {
-      "types": "./dist/index.d.ts",
-      "import": "./dist/index.mjs",
-      "require": "./dist/index.cjs"
+      "import": {
+        "types": "./dist/index.d.mts",
+        "default": "./dist/index.mjs"
+      },
+      "require": {
+        "types": "./dist/index.d.cts",
+        "default": "./dist/index.cjs"
+      }
     },
     "./promise": {
-      "types": "./dist/promise.d.ts",
-      "import": "./dist/promise.mjs",
-      "require": "./dist/promise.cjs"
+      "import": {
+        "types": "./dist/promise.d.mts",
+        "default": "./dist/promise.mjs"
+      },
+      "require": {
+        "types": "./dist/promise.d.cts",
+        "default": "./dist/promise.cjs"
+      }
     },
     "./vite": {
-      "types": "./dist/vite.d.ts",
-      "import": "./dist/vite.mjs",
-      "require": "./dist/vite.cjs"
+      "import": {
+        "types": "./dist/vite.d.mts",
+        "default": "./dist/vite.mjs"
+      },
+      "require": {
+        "types": "./dist/vite.d.cts",
+        "default": "./dist/vite.cjs"
+      }
     },
     "./json": {
-      "types": "./dist/json.d.ts",
-      "import": "./dist/json.mjs",
-      "require": "./dist/json.cjs"
+      "import": {
+        "types": "./dist/json.d.mts",
+        "default": "./dist/json.mjs"
+      },
+      "require": {
+        "types": "./dist/json.d.cts",
+        "default": "./dist/json.cjs"
+      }
     }
   },
   "scripts": {
@@ -34,11 +66,16 @@
     "dev": "pnpm run generate && jiti src/cli.ts -p playground/react -s src/server",
     "start": "node dist/cli.mjs -p playground/react -s src/server",
     "check": "biome check --write",
+    "check:lint": "biome check",
+    "typecheck": "tsc --noEmit",
     "build": "unbuild",
     "test": "vitest run --silent",
     "test:coverage": "vitest run --coverage --silent",
     "update-coverage-badge": "jiti scripts/update-coverage-badge.ts README.md README.ja.md",
     "test:coverage:update": "pnpm test:coverage && pnpm update-coverage-badge",
+    "check:knowledge": "node scripts/knowledge/check-knowledge-refs.mjs",
+    "check:doc-sync": "node scripts/knowledge/check-doc-sync.mjs",
+    "pack:check": "npm pack --dry-run",
     "prepublish": "pnpm run generate && pnpm run check && pnpm run test:coverage:update && pnpm run build",
     "pg:react": "pnpm -C playground/react",
     "pg:react-vite": "pnpm -C playground/react-with-vite-plugin",
@@ -60,24 +97,29 @@
   },
   "packageManager": "pnpm@10.18.3",
   "dependencies": {
-    "chokidar": "^5.0.0",
-    "commander": "^14.0.3",
+    "chokidar": "^6.0.1",
+    "commander": "^15.1.0",
     "consola": "^3.4.2",
     "jiti": "^2.7.0",
     "ts-morph": "^28.0.0"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.14",
-    "@types/node": "^26.6.3",
+    "@biomejs/biome": "^2.6.11",
+    "@types/node": "^26.6.12",
     "@typescript/typescript6": "^6.0.2",
-    "@vitest/coverage-v8": "5.0.2",
+    "@vitest/coverage-v8": "5.1.2",
     "typescript": "^7.0.2",
     "unbuild": "^3.6.1",
-    "vite": "^8.3.1",
-    "vitest": "5.0.2"
+    "vite": "^8.4.4",
+    "vitest": "5.1.2"
   },
   "peerDependencies": {
     "vite": "^7 || ^8"
+  },
+  "peerDependenciesMeta": {
+    "vite": {
+      "optional": true
+    }
   },
   "overrides": {
     "axios": "1.14.0"

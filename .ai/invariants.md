@@ -1,0 +1,42 @@
+# 不変条件（Invariants）
+
+本ファイルに記載する条件は破壊厳禁とする。変更が必要な場合は必ず事前にユーザーと合意する。
+
+## 1. Public API & SemVer 契約
+
+- `package.json` の `exports`（`.`, `./promise`, `./vite`, `./json`）および `bin`（`gasnuki`）の削除・リネームは破壊的変更（Major）とし、事前合意なしに行わない。
+- 公開関数・型・CLI オプションの既存デフォルト値（`srcDir: 'server'`, `outDir: 'types'`, `outputFile: 'appsscript.ts'`, `parseJson: false`, `strictMock: true`, `cache: true`）を暗黙に変更しない。
+- 生成される `appsscript.ts` の契約（`export type ServerScripts`, `declare global { const google: GoogleClientSideApi; }`, `_` 末尾・シンプルトリガー関数の除外）を維持する。
+- 既存 API を廃止する場合は、JSDoc `@deprecated` 付与と移行ガイド提示のステップを踏む。
+
+## 2. パッケージング・型整合性
+
+- **`exports` の条件順序と型分離**:
+  - 各サブパスは `import`（`types: .d.mts`, `default: .mjs`）と `require`（`types: .d.cts`, `default: .cjs`）を分離し、`types` を各条件オブジェクトの先頭に配置する。
+  - レガシー解決向けにトップレベル `main`（`.cjs`）, `module`（`.mjs`）, `types`（`.d.ts`）を維持する。
+- **`sideEffects` の正確性**:
+  - `package.json` の `"sideEffects"` はトップレベル実行を行う CLI ファイル（`["./dist/cli.mjs", "./dist/cli.cjs"]`）のみ指定し、ライブラリサブパスの Tree-shaking を阻害しない。
+- **クライアント層のゼロ依存**:
+  - `src/promise.ts` および `src/json.ts` から `node:*` や `dependencies`（`ts-morph`, `chokidar`, `jiti`, `consola`, `commander`）を import しない。
+- **相対パス自己完結**:
+  - `src/` 内の内部参照は相対パスのみを使用し、非標準パスエイリアス（`@/*` 等）を導入しない。
+- **オプショナル peerDependencies**:
+  - `vite` は `peerDependenciesMeta.vite.optional = true` を維持し、Vite 未使用プロジェクトへの強制インストールを防ぐ。
+
+## 3. Tarball クリーン性（Zero Footprint）
+
+- `package.json` の `"files"` ホワイトリスト（`["dist", "README.ja.md"]`）を SSoT とし、ブラックリスト方式の `.npmignore` を再導入しない。
+- `.ai/`, `.agents/`, `.agent/`, `.docs/`, `.local/`, `AGENTS.md`, `scripts/`, `tests/`, `src/`, `playground/` は npm 公開 tarball に一切含めない。
+- `scripts/knowledge/` の検証スクリプトは Node.js 標準モジュールのみで実装し、ランタイム依存・不要な devDependencies を増やさない。
+
+## 4. セキュリティ・安全性
+
+- `src/json.ts` の `isoDateRegex` など正規表現はバックトラック爆発（ReDoS）を起こさない固定長・線形パターンを維持する。
+- パス解決時は `path.resolve` / `path.relative` とスラッシュ正規化（`replace(/\\/g, '/')`）を用い、Windows 環境でも意図しないディレクトリ外参照を防ぐ。
+- `.env` / `.env.*` / `.npmrc` などの認証情報ファイルはツールで閲覧・編集しない。
+
+## 5. CI/CD・リリース整合性
+
+- `.github/workflows/ci.yml` の `actions/checkout` は Doc-Sync 差分取得のため `fetch-depth: 0` を維持する。
+- CI / リリースワークフローの Node.js バージョンは `package.json` の `engines.node`（`>=22.12.0`）および依存パッケージ要件と整合させる。
+- `.github/workflows/publish.yml` は最小権限（`contents: read`, `id-token: write`）と `--provenance` 公開を維持する。
