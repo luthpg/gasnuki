@@ -1,6 +1,7 @@
 # @ciderjs/gasnuki
 
 [![README-en](https://img.shields.io/badge/English-blue?logo=ReadMe)](./README.md)
+[![Docs](https://img.shields.io/badge/公式ドキュメント-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
 [![Test Coverage](https://img.shields.io/badge/test%20coverage-88.35%25-green)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -12,6 +13,8 @@ Google Apps Script クライアントサイドAPIの型定義・ユーティリ�
 ## 概要
 
 `gasnuki`は、サーバーサイドのGoogle Apps Script関数から型定義を自動で抽出し、クライアントサイドで利用する`google.script.run` APIに完全な型付けを提供します。これにより、Apps Scriptバックエンドとモダンなフロントエンド開発との間のギャップを埋め、自動補完と堅牢な型チェックを実現します。
+
+詳細な使い方や API リファレンスは [公式ドキュメント](https://ciderlabs.link/docs/gasnuki/) を参照してください。
 
 ## `gasnuki`が実現する開発体験
 

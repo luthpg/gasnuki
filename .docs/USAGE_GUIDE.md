@@ -1,7 +1,8 @@
 # @ciderjs/gasnuki 使い方ガイド
 
 > **対象バージョン:** 0.5.9  
-> **対象環境:** Node.js + TypeScript / Google Apps Script クライアントサイド開発
+> **対象環境:** Node.js + TypeScript / Google Apps Script クライアントサイド開発  
+> **公式リファレンス:** https://ciderlabs.link/docs/gasnuki/
 
 ---
 

@@ -95,6 +95,7 @@
   "bugs": {
     "url": "https://github.com/luthpg/gasnuki/issues"
   },
+  "homepage": "https://ciderlabs.link/docs/gasnuki/",
   "packageManager": "pnpm@10.18.3",
   "dependencies": {
     "chokidar": "^6.0.1",

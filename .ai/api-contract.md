@@ -1,5 +1,7 @@
 # 公開 API 契約（API Contract）
 
+公式リファレンス: https://ciderlabs.link/docs/gasnuki/
+
 ## 1. `@ciderjs/gasnuki`（`src/index.ts`）
 
 Node.js 上で型定義生成および設定定義を行うメインエントリポイント。

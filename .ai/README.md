@@ -9,7 +9,7 @@
 | Tier 0 | `AGENTS.md` | 絶対禁止原則・主要コマンド・構成概要・ルーティング起点（100 行以内） | 常時ロード |
 | Tier 1 | `.ai/**/*.md` | AI 向けに圧縮・ドメイン分割された契約・不変条件・落とし穴（各 200 行以内） | タスク種別に応じオンデマンド |
 | Skills | `.agents/skills/`, `.agent/skills/` | PR/Git・コミット・npm リリースなど定型作業の専門手順書 | 該当作業時のみ |
-| Tier 2 | `README.md`, `README.ja.md`, `.docs/` | 利用者・メンテナー向けの正規ドキュメント・設計書・使い方ガイド | 必要セクションのみ部分参照 |
+| Tier 2 | `README.md`, `README.ja.md`, `.docs/`, [公式リファレンス](https://ciderlabs.link/docs/gasnuki/) | 利用者・メンテナー向けの正規ドキュメント・設計書・使い方ガイド | 必要セクションのみ部分参照 |
 
 ## 矛盾時の SSoT 優先順位
 
