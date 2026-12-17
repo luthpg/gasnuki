@@ -36,4 +36,4 @@
 
 ## 4. ビルド後スモーク検証
 
-- リリース前または `build.config.ts` / `package.json` `exports` 変更時は、`dist/promise.mjs`・`dist/promise.cjs`・`dist/json.mjs`・`dist/json.cjs` を Node.js から ESM / CJS 両方で読み込み、ランタイムエラーがないことと外部依存が混入していないことを確認する。
+- リリース前または `build.config.ts` / `package.json` `exports` 変更時は、`dist/promise.mjs`・`dist/promise.cjs`・`dist/json.mjs`・`dist/json.cjs` の読み込みに加え、Node.js の自己参照（`@ciderjs/gasnuki/promise`, `@ciderjs/gasnuki/json`）経由で ESM / CJS 両方の `exports` 解決とランタイム動作を確認する。

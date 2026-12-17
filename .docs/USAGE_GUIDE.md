@@ -128,7 +128,7 @@ export type ServerScripts = {
 ```ts
 // src/lib/gas.ts
 import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
-import type { ServerScripts } from '../types/appsscript';
+import type { ServerScripts } from '../../types/appsscript';
 
 export const gas = getPromisedServerScripts<ServerScripts>();
 ```
@@ -164,7 +164,7 @@ import {
   getPromisedServerScripts,
   type PartialScriptType,
 } from '@ciderjs/gasnuki/promise';
-import type { ServerScripts } from '../types/appsscript';
+import type { ServerScripts } from '../../types/appsscript';
 
 const mockupFunctions: PartialScriptType<ServerScripts> = {
   sayHello: async (name) => {
@@ -212,7 +212,7 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 
 ### 3.3 型安全な JSON パース (`parseJson` + `serialize` / `deserialize`)
 
-**💡 なぜ効率的か:** GAS とクライアント間の通信で `JSON.parse()` を使うと `any` が返りますが、`gasnuki` の `JsonString<T>` Branded Type を使えば、`any` を一切介さずに型安全な復元が可能です。さらに、ISO 8601 形式の日付文字列は自動的に `Date` オブジェクトに復元されます。
+**💡 なぜ効率的か:** GAS とクライアント間の通信で `JSON.parse()` を使うと `any` が返りますが、`gasnuki` の `JsonString<T>` Branded Type を使えば、`any` を一切介さずに型安全な復元が可能です。さらに、ミリ秒付き UTC の ISO 8601 形式（`YYYY-MM-DDTHH:mm:ss.sssZ`）の日付文字列は自動的に `Date` オブジェクトに復元されます。
 
 #### サーバーサイド
 
@@ -236,7 +236,7 @@ export function getAppData() {
 ```ts
 // src/lib/gas.ts
 import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
-import type { ServerScripts } from '../types/appsscript';
+import type { ServerScripts } from '../../types/appsscript';
 
 export const gas = getPromisedServerScripts<ServerScripts>({
   parseJson: true, // JsonString<T> の戻り値を自動デシリアライズ
@@ -349,13 +349,13 @@ my-gas-app/
     "push": "clasp push -f"
   },
   "dependencies": {
-    "@ciderjs/gasnuki": "^0.5.7",
+    "@ciderjs/gasnuki": "^0.5.9",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
     "@types/google-apps-script": "^1.0.99",
-    "@vitejs/plugin-react": "^4.0.0",
+    "@vitejs/plugin-react": "^6.0.0",
     "vite": "^8.0.0",
     "vite-plugin-singlefile": "^2.0.0"
   }
@@ -441,7 +441,7 @@ type JsonString<T> = string & { [__brand]: T };
 
 #### `deserialize<T>(json: JsonString<T>): T`
 
-`JsonString<T>` から元の型 `T` を型安全に復元します。ISO 8601 形式の日付文字列は自動的に `Date` オブジェクトに変換されます。
+`JsonString<T>` から元の型 `T` を型安全に復元します。ミリ秒付き UTC の ISO 8601 形式（`YYYY-MM-DDTHH:mm:ss.sssZ`、`Date.prototype.toISOString()` 形式）の日付文字列は自動的に `Date` オブジェクトに変換されます。
 
 ### `@ciderjs/gasnuki`
 
@@ -525,7 +525,7 @@ Error: Method nonExistentMethod not found in AppsScript.
 
 ### 🚨 5.5 `parseJson: true` と非 JSON 文字列の互換性
 
-`parseJson: true` を指定した場合、戻り値が文字列であれば JSON パースを試みますが、**パースに失敗した場合は元の文字列がそのまま返されます**。これにより、`serialize()` を使っていない既存の関数も安全に動作します。
+`parseJson: true` を指定した場合、戻り値が文字列であれば `deserialize`（内部で `JSON.parse`）を試み、**パースに失敗した場合のみ元の文字列がそのまま返されます**。通常の文章など JSON として不正な文字列を返す既存関数はそのまま動作しますが、`"42"` や `"true"` のように JSON として有効な通常文字列を返す関数は数値や真偽値へ変換されるため注意してください。
 
 ### 🚨 5.6 `serialize` の制約
 

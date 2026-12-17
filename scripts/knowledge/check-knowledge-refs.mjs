@@ -159,16 +159,20 @@ function main() {
     const absFile = path.resolve(ROOT_DIR, relFile);
     const content = fs.readFileSync(absFile, 'utf8');
     const lines = content.split(/\r?\n/);
+    const lineCount =
+      lines.length > 0 && lines[lines.length - 1] === ''
+        ? lines.length - 1
+        : lines.length;
 
     // 1. Line count limits
-    if (relFile === 'AGENTS.md' && lines.length > AGENTS_MAX_LINES) {
+    if (relFile === 'AGENTS.md' && lineCount > AGENTS_MAX_LINES) {
       errors.push(
-        `${relFile}: ${lines.length} lines exceeds limit of ${AGENTS_MAX_LINES} lines`,
+        `${relFile}: ${lineCount} lines exceeds limit of ${AGENTS_MAX_LINES} lines`,
       );
     }
-    if (relFile.startsWith('.ai/') && lines.length > AI_DOC_MAX_LINES) {
+    if (relFile.startsWith('.ai/') && lineCount > AI_DOC_MAX_LINES) {
       errors.push(
-        `${relFile}: ${lines.length} lines exceeds limit of ${AI_DOC_MAX_LINES} lines`,
+        `${relFile}: ${lineCount} lines exceeds limit of ${AI_DOC_MAX_LINES} lines`,
       );
     }
 

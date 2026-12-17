@@ -5,9 +5,8 @@ const ZERO_SHA = '0000000000000000000000000000000000000000';
 
 const RULES = [
   {
-    name: 'Public API / Package Contract',
+    name: 'Public API Entrypoints',
     match: (file) =>
-      file === 'package.json' ||
       file === 'src/index.ts' ||
       file === 'src/promise.ts' ||
       file === 'src/vite.ts' ||
@@ -22,6 +21,18 @@ const RULES = [
       '.ai/invariants.md',
     ],
     recommended: ['.docs/USAGE_GUIDE.md'],
+    checkIfSpecChanged: [],
+  },
+  {
+    name: 'Package Manifest (exports / engines / dependencies)',
+    match: (file) => file === 'package.json',
+    required: [],
+    recommended: [
+      'README.md',
+      'README.ja.md',
+      '.ai/api-contract.md',
+      '.ai/invariants.md',
+    ],
     checkIfSpecChanged: [],
   },
   {
@@ -84,50 +95,59 @@ function parseArgs(argv) {
   return { base, ci, strict };
 }
 
-function runGit(args) {
+function runGit(args, { allowFailure = true } = {}) {
   try {
     return execFileSync('git', args, {
       cwd: ROOT_DIR,
       encoding: 'utf8',
       stdio: ['ignore', 'pipe', 'pipe'],
-    }).trim();
-  } catch {
-    return '';
+    }).replace(/\r?\n$/, '');
+  } catch (err) {
+    if (!allowFailure) {
+      throw err;
+    }
+    return null;
   }
 }
 
-function resolveBaseRef(explicitBase) {
+function resolveBaseRef(explicitBase, ci) {
   if (
     explicitBase != null &&
     explicitBase !== '' &&
     explicitBase !== ZERO_SHA
   ) {
     const verified = runGit(['rev-parse', '--verify', '--quiet', explicitBase]);
-    if (verified !== '') {
+    if (verified != null && verified !== '') {
       return explicitBase;
+    }
+    if (ci) {
+      throw new Error(
+        `Unable to resolve explicit --base ref "${explicitBase}" in CI mode.`,
+      );
     }
   }
   for (const candidate of ['origin/main', 'main', 'HEAD~1']) {
     const verified = runGit(['rev-parse', '--verify', '--quiet', candidate]);
-    if (verified !== '') {
+    if (verified != null && verified !== '') {
       return candidate;
     }
+  }
+  if (ci) {
+    throw new Error('Unable to resolve any base ref for git diff in CI mode.');
   }
   return null;
 }
 
 function collectChangedFiles(base, ci) {
   const changed = new Set();
-  const resolvedBase = resolveBaseRef(base);
+  const resolvedBase = resolveBaseRef(base, ci);
 
   if (resolvedBase != null) {
-    const diffOut = runGit([
-      'diff',
-      '--name-only',
-      '--no-renames',
-      `${resolvedBase}...HEAD`,
-    ]);
-    if (diffOut !== '') {
+    const diffOut = runGit(
+      ['diff', '--name-only', '--no-renames', `${resolvedBase}...HEAD`],
+      { allowFailure: !ci },
+    );
+    if (diffOut != null && diffOut !== '') {
       for (const line of diffOut.split(/\r?\n/)) {
         const trimmed = line.trim();
         if (trimmed !== '') {
@@ -143,7 +163,7 @@ function collectChangedFiles(base, ci) {
       '--porcelain',
       '--untracked-files=all',
     ]);
-    if (statusOut !== '') {
+    if (statusOut != null && statusOut !== '') {
       for (const line of statusOut.split(/\r?\n/)) {
         if (line.length < 4) {
           continue;
@@ -167,7 +187,16 @@ function collectChangedFiles(base, ci) {
 
 function main() {
   const { base, ci, strict } = parseArgs(process.argv.slice(2));
-  const { changed, resolvedBase } = collectChangedFiles(base, ci);
+  let changed;
+  let resolvedBase;
+  try {
+    ({ changed, resolvedBase } = collectChangedFiles(base, ci));
+  } catch (err) {
+    console.error(
+      `[check:doc-sync] FAILED: ${err instanceof Error ? err.message : String(err)}`,
+    );
+    process.exit(1);
+  }
 
   if (changed.size === 0) {
     console.log(

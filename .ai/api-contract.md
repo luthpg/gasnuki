@@ -46,7 +46,7 @@ Vite 開発サーバー向けプラグイン。
 ## 5. CLI（`bin: gasnuki` / `src/cli.ts` → `src/modules/cli.ts`）
 
 - オプション: `-p, --project <project>`（既定 `cwd`）, `-s, --srcDir <dir>`（既定 `'server'`）, `-o, --outDir <dir>`（既定 `'types'`）, `-f, --outputFile <file>`（既定 `'appsscript.ts'`）, `-w, --watch`（既定 `false`）, `--cache` / `--no-cache`（既定 `true`）, `-v, --version`。
-- 設定優先順位: デフォルト値 < `gasnuki.config.*` < 明示 CLI オプション（`command.getOptionValueSource(key) === 'cli'`）。
+- 設定優先順位: デフォルト値 < `gasnuki.config.*` < 明示 CLI オプション（`command.getOptionValueSource(key) === 'cli'`）。ただし `project` / `watch` はランタイム専用フラグのため設定ファイル対象外で、常に CLI 引数または CLI 既定値を使用。
 
 ## 6. 生成ファイル契約（`src/modules/generate.ts`）
 

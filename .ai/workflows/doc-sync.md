@@ -13,7 +13,8 @@
 
 | 変更対象 | 必須同期（`REQUIRED`） | 推奨 / 条件付き同期 |
 |---|---|---|
-| 公開エントリ・CLI・設定・`package.json`（`src/index.ts`, `src/promise.ts`, `src/vite.ts`, `src/json.ts`, `src/cli.ts`, `src/modules/cli.ts`, `src/modules/config.ts`, `package.json`） | `README.md`, `README.ja.md`, `.ai/api-contract.md`, `.ai/invariants.md` | `RECOMMENDED`: `.docs/USAGE_GUIDE.md` |
+| 公開エントリ・CLI・設定実装（`src/index.ts`, `src/promise.ts`, `src/vite.ts`, `src/json.ts`, `src/cli.ts`, `src/modules/cli.ts`, `src/modules/config.ts`） | `README.md`, `README.ja.md`, `.ai/api-contract.md`, `.ai/invariants.md` | `RECOMMENDED`: `.docs/USAGE_GUIDE.md` |
+| パッケージ定義（`package.json`） | — | `RECOMMENDED`: `README.md`, `README.ja.md`, `.ai/api-contract.md`, `.ai/invariants.md` |
 | コア型生成（`src/modules/generate.ts`, `.bin/typedef/clientside.d.ts`, `.bin/generate.ts`） | — | `RECOMMENDED`: `.ai/architecture.md`, `.ai/api-contract.md` |
 | ビルド・型・リント・テスト設定（`build.config.ts`, `tsconfig.json`, `biome.json`, `vitest.config.ts`） | `.ai/invariants.md`, `.ai/pitfalls/packaging-and-types.md` | — |
 | テストコード（`tests/**`） | — | `CHECK_IF_SPEC_CHANGED`: `.ai/testing.md` |
@@ -21,5 +22,5 @@
 
 ## 例外（同期不要な変更の扱い）
 
-- 公開 API・挙動に影響しない純粋な内部リファクタリングや依存のパッチ更新のみでドキュメント変更が不要な場合、PR 説明に「Doc-Sync 確認済み・仕様変更なしのためドキュメント更新不要」と明記する。
-- CI の `check:doc-sync -- --base ... --ci` で `REQUIRED` 対象に引っかかる変更は、該当ドキュメントを更新するか（本当に不要なら理由を添えてユーザー承認のもと）対応する。
+- `package.json` の依存パッチ更新やバージョンバンプ等、公開仕様に影響しない変更は `RECOMMENDED` 扱いのため CI は失敗しない（仕様・`exports`・`engines` を変更した場合は該当ドキュメントを同期する）。
+- `REQUIRED` 対象ファイルを変更した場合は、CI（`check:doc-sync -- --base ... --ci`）で必須ドキュメントの同期が強制される。仕様変更を伴わない場合でも該当ドキュメントの整合性を確認し、最新状態を保つ。

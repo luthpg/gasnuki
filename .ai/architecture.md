@@ -16,7 +16,7 @@
 
 - `src/modules/generate.ts`: `ts-morph` の `Project` で GAS サーバー側 `.ts` を解析し、`ServerScripts` 型・外部型インポート・インライン型定義・`clientside.json` を合成して出力ファイルを書き出す。MD5 ハッシュによるメモリキャッシュを保持。
 - `src/modules/config.ts`: `defineConfig` と `loadConfig`（`gasnuki.config.{ts,mts,cts,js,mjs,cjs}` を `jiti` で読み込む）。
-- `src/modules/cli.ts`: `commander` による CLI オプション定義と、デフォルト値 < 設定ファイル < 明示 CLI オプションの優先順位マージ。
+- `src/modules/cli.ts`: `commander` による CLI オプション定義と、デフォルト値 < 設定ファイル < 明示 CLI オプションの優先順位マージ（ただし `project` / `watch` はランタイム専用フラグのため常に CLI 値・既定値で上書き）。
 - `src/modules/clientside.json`: `.bin/generate.ts` が `.bin/typedef/clientside.d.ts` から生成する中間 JSON（`.gitignore` 対象。ビルド・テスト前に `pnpm run generate` が必須）。
 
 ## ビルド出力構成（`unbuild`）
