@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Verify (Node.js 22.x)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.18.3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22.x
+          cache: 'pnpm'
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate clientside typedef JSON
+        run: pnpm run generate
+
+      - name: Lint & Format check
+        run: pnpm run check:lint
+
+      - name: Typecheck
+        run: pnpm run typecheck
+
+      - name: Run tests
+        run: pnpm test
+
+      - name: Build package
+        run: pnpm run build
+
+      - name: Verify AI knowledge references
+        run: pnpm run check:knowledge
+
+      - name: Verify Doc-Sync
+        run: |
+          BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+          pnpm run check:doc-sync -- --base "$BASE_REF" --ci
+
+      - name: Verify npm tarball hygiene
+        run: |
+          PACK_JSON="$(npm pack --dry-run --json)"
+          node -e '
+            const data = JSON.parse(process.argv[1]);
+            const files = data[0].files.map((f) => f.path);
+            const forbidden = files.filter((p) =>
+              p === "AGENTS.md" ||
+              p.startsWith(".ai/") ||
+              p.startsWith(".agents/") ||
+              p.startsWith(".agent/") ||
+              p.startsWith(".docs/") ||
+              p.startsWith(".local/") ||
+              p.startsWith("scripts/") ||
+              p.startsWith("tests/") ||
+              p.startsWith("src/")
+            );
+            if (forbidden.length > 0) {
+              console.error("Forbidden files found in npm tarball:", forbidden);
+              process.exit(1);
+            }
+            console.log("Tarball clean (" + files.length + " files).");
+          ' "$PACK_JSON"
