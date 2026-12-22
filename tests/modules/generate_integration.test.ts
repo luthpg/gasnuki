@@ -153,4 +153,143 @@ describe('generateAppsScriptTypes Integration', () => {
     );
     expect(writtenContent).toContain('renderUI(component: UIComponent): void;');
   });
+
+  it('Type aliases across external modules compile cleanly with zero TypeScript diagnostics (TS2552/TS2304/TS2300)', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: { strict: true, types: [] },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/shared/schema.ts`,
+      `export interface AssetRecord {
+  id: string;
+  name: string;
+}
+export type AssetViewRecord = AssetRecord;
+export type UserId = string;
+export type ReadonlyAsset = Readonly<AssetRecord>;
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
+export const AssetStatus = { ACTIVE: 'active', DELETED: 'deleted' } as const;
+export type AssetStatus = (typeof AssetStatus)[keyof typeof AssetStatus];`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/shared/barrel.ts`,
+      `export type { ApiResult, AssetViewRecord, AssetRecord as RenamedRecord } from './schema';`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/shared/default-asset.ts`,
+      `import type { AssetRecord } from './schema';
+type DefaultAsset = AssetRecord;
+export default DefaultAsset;`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/node_modules/ext-lib/index.d.ts`,
+      `export interface ExtBase { code: number; }
+export type ExtAlias = ExtBase;`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/server/api/ledger-api.ts`,
+      `import type {
+  AssetRecord,
+  AssetStatus,
+  AssetViewRecord as LocalAssetView,
+  ReadonlyAsset,
+  UserId,
+} from '../../shared/schema';
+import type * as SchemaNS from '../../shared/schema';
+import type { ApiResult, AssetViewRecord, RenamedRecord } from '../../shared/barrel';
+import type DefaultAsset from '../../shared/default-asset';
+import type { ExtAlias } from 'ext-lib';
+
+export interface LedgerSummary {
+  items: AssetViewRecord[];
+  ownerId: UserId;
+}
+
+export interface ExtendedAssetView extends AssetViewRecord {
+  archived: boolean;
+}
+
+type InternalView_ = AssetViewRecord;
+
+export function listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: includeDeleted ? [] : [] };
+}
+
+export function getAssetDetails(
+  id: UserId,
+  status: AssetStatus,
+  readonlyAsset: ReadonlyAsset,
+  localView: LocalAssetView,
+  renamed: RenamedRecord,
+  def: DefaultAsset,
+  nsView: SchemaNS.AssetViewRecord,
+  ext: ExtAlias,
+): LedgerSummary {
+  return { items: [readonlyAsset, localView, renamed, def, nsView], ownerId: id };
+}
+
+export function getExtendedView(): ExtendedAssetView {
+  return { id: '1', name: 'x', archived: false };
+}
+
+export function getInternalView(): InternalView_ {
+  return { id: '1', name: 'x' };
+}
+
+export function getRawAsset(): AssetRecord {
+  return { id: '1', name: 'raw' };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    expect(writtenContent).toContain(
+      "import type { ExtAlias } from 'ext-lib';",
+    );
+    expect(writtenContent).toContain(
+      "import type { RenamedRecord } from '../../shared/barrel';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as DefaultAsset } from '../../shared/default-asset';",
+    );
+    expect(writtenContent).toContain(
+      "import type * as SchemaNS from '../../shared/schema';",
+    );
+    expect(writtenContent).toContain('AssetViewRecord');
+    expect(writtenContent).toContain(
+      'listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]>;',
+    );
+
+    // Feed generated client.ts back into the same TypeScript project and verify zero diagnostics
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });

@@ -1706,4 +1706,494 @@ export function useLodash(ld: LoDashStatic) {}`,
       expect.stringContaining('absFunc(): void;'),
     );
   });
+
+  // ==============================
+  // Type Alias Import Tests
+  // ==============================
+
+  it('外部ファイルの直接型エイリアス（export type Alias = Base）をimport typeに含め、未使用の基底型を除外すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord {
+  id: string;
+  name: string;
+}
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };`,
+    );
+    project.createSourceFile(
+      '/src/api/ledger-api.ts',
+      `import type { ApiResult, AssetViewRecord } from '../../shared/schema';
+
+export function listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetViewRecord } from '../../shared/schema';",
+    );
+    expect(writtenContent).not.toContain('AssetRecord');
+    expect(writtenContent).toContain(
+      'listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]>;',
+    );
+  });
+
+  it('外部ファイルの直接型エイリアスと基底型の両方が使われる場合、両方ともimport typeに含めること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T };`,
+    );
+    project.createSourceFile(
+      '/src/api/ledger-api.ts',
+      `import type { ApiResult, AssetRecord, AssetViewRecord } from '../../shared/schema';
+
+export function getRawAsset(): AssetRecord {
+  return { id: '1' };
+}
+export function listAssets(): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetRecord, AssetViewRecord } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain('getRawAsset(): AssetRecord;');
+    expect(writtenContent).toContain(
+      'listAssets(): ApiResult<AssetViewRecord[]>;',
+    );
+  });
+
+  it('連鎖・プリミティブ・ユーティリティラップ・インデックスアクセス型エイリアス、型述語、型パラメータ制約、アロー関数を正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; name: string; }
+export type AssetViewRecord = AssetRecord;
+export type ChainedView = AssetViewRecord;
+export type UserId = string;
+export type ReadonlyAsset = Readonly<AssetRecord>;
+export type AssetId = AssetRecord['id'];`,
+    );
+    project.createSourceFile(
+      '/src/aliases.ts',
+      `import type {
+  AssetId,
+  AssetViewRecord,
+  ChainedView,
+  ReadonlyAsset,
+  UserId,
+} from '../shared/schema';
+
+export function checkAliases(
+  a: ChainedView,
+  b: UserId,
+  c: ReadonlyAsset,
+): AssetId {
+  return a.id;
+}
+
+export function isAsset(value: unknown): value is AssetViewRecord {
+  return value != null;
+}
+
+export function withConstraint<T extends AssetViewRecord = AssetViewRecord>(
+  item: T,
+): T {
+  return item;
+}
+
+export const arrowWithAlias = (id: UserId): ChainedView => ({
+  id,
+  name: 'arrow',
+});
+
+export const exprWithAlias = function (item: ReadonlyAsset): AssetId {
+  return item.id;
+};`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetId, AssetViewRecord, ChainedView, ReadonlyAsset, UserId } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      'checkAliases(a: ChainedView, b: UserId, c: ReadonlyAsset): AssetId;',
+    );
+    expect(writtenContent).toContain(
+      'isAsset(value: unknown): value is AssetViewRecord;',
+    );
+    expect(writtenContent).toContain(
+      'withConstraint<T extends AssetViewRecord = AssetViewRecord>(item: T): T;',
+    );
+    expect(writtenContent).toContain(
+      'arrowWithAlias(id: UserId): ChainedView;',
+    );
+    expect(writtenContent).toContain(
+      'exprWithAlias(item: ReadonlyAsset): AssetId;',
+    );
+  });
+
+  it('srcDir内のinterface・extends・アンダースコア末尾内部型から参照される外部型エイリアスを正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type UserId = string;`,
+    );
+    project.createSourceFile(
+      '/src/types.ts',
+      `import type { AssetViewRecord, UserId } from '../shared/schema';
+
+export interface LedgerResponse {
+  items: AssetViewRecord[];
+  ownerId: UserId;
+}
+
+export interface ExtendedView extends AssetViewRecord {
+  extra: boolean;
+}
+
+type InternalView_ = AssetViewRecord;
+type InternalBox_ = {
+  view: InternalView_;
+};
+
+export function getLedger(): LedgerResponse {
+  return { items: [], ownerId: 'u1' };
+}
+
+export function getExtended(): ExtendedView {
+  return { id: '1', extra: true };
+}
+
+export function getBox(): InternalBox_ {
+  return { view: { id: '1' } };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetViewRecord, UserId } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain('type InternalView_ = AssetViewRecord;');
+    expect(writtenContent).toContain('type InternalBox_ = {');
+    expect(writtenContent).toContain(
+      'export interface ExtendedView extends AssetViewRecord {',
+    );
+  });
+
+  it('node_modulesの直接型エイリアス・プリミティブ型エイリアスを関数およびsrcDir内interfaceから正しくimportすること', async () => {
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: { types: [] },
+    });
+    const pkgPath = '/node_modules/ext-alias-pkg/package.json';
+    const pkgContent = JSON.stringify({
+      name: 'ext-alias-pkg',
+      exports: { '.': './index.js' },
+    });
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return np === pkgPath;
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np === pkgPath) {
+        return pkgContent;
+      }
+      return JSON.stringify({ name: 'mock' });
+    });
+
+    project.createSourceFile(
+      '/node_modules/ext-alias-pkg/index.d.ts',
+      `export interface ExtBase { x: number; }
+export type ExtAlias = ExtBase;
+export type ExtPrimitive = string;`,
+    );
+    project.createSourceFile(
+      '/src/use-ext-alias.ts',
+      `import type { ExtAlias, ExtPrimitive } from 'ext-alias-pkg';
+
+export interface LocalDto {
+  code: ExtPrimitive;
+}
+
+export function processExt(item: ExtAlias): LocalDto {
+  return { code: String(item.x) };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ExtAlias, ExtPrimitive } from 'ext-alias-pkg';",
+    );
+    expect(writtenContent).toContain('processExt(item: ExtAlias): LocalDto;');
+  });
+
+  it('値と型が同名マージされた外部宣言（export const X + export type X）を正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/status.ts',
+      `export const AssetStatus = {
+  ACTIVE: 'active',
+  ARCHIVED: 'archived',
+} as const;
+export type AssetStatus = (typeof AssetStatus)[keyof typeof AssetStatus];`,
+    );
+    project.createSourceFile(
+      '/src/status-api.ts',
+      `import type { AssetStatus } from '../shared/status';
+
+export function filterByStatus(status: AssetStatus): AssetStatus {
+  return status;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetStatus } from '../shared/status';",
+    );
+    expect(writtenContent).toContain(
+      'filterByStatus(status: AssetStatus): AssetStatus;',
+    );
+  });
+
+  it('別名インポート・リネーム再エクスポート・同名バレル再エクスポート・default/namespaceインポートを重複なく処理すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T };
+export namespace NestedNS {
+  export type InnerView = AssetRecord;
+}`,
+    );
+    project.createSourceFile(
+      '/shared/barrel.ts',
+      `export type { ApiResult, AssetViewRecord, AssetRecord as RenamedRecord } from './schema';`,
+    );
+    project.createSourceFile(
+      '/shared/default-asset.ts',
+      `import type { AssetRecord } from './schema';
+type DefaultAsset = AssetRecord;
+export default DefaultAsset;`,
+    );
+    project.createSourceFile(
+      '/src/reexport.ts',
+      `export type { AssetRecord as InternalRenamed } from '../shared/schema';`,
+    );
+    project.createSourceFile(
+      '/src/special-imports.ts',
+      `import type { AssetViewRecord as LocalView, NestedNS } from '../shared/schema';
+import type * as SchemaNS from '../shared/schema';
+import type { ApiResult, AssetViewRecord, RenamedRecord } from '../shared/barrel';
+import type DefaultAsset from '../shared/default-asset';
+import type { InternalRenamed } from './reexport';
+
+export function useSpecial(
+  a: LocalView,
+  b: RenamedRecord,
+  c: DefaultAsset,
+  d: SchemaNS.AssetViewRecord,
+  e: NestedNS.InnerView,
+  f: InternalRenamed,
+): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [a] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { RenamedRecord } from '../shared/barrel';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as DefaultAsset } from '../shared/default-asset';",
+    );
+    expect(writtenContent).toContain(
+      "import type * as SchemaNS from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetRecord as InternalRenamed, AssetViewRecord, AssetViewRecord as LocalView, NestedNS } from '../shared/schema';",
+    );
+    // ApiResult / AssetViewRecord が重複インポートされないこと
+    expect(writtenContent.match(/\bApiResult\b/g)?.length).toBe(2);
+  });
+
+  it('推論戻り値（型注釈省略）やPick展開時にもimport typeとシグネチャが整合すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; name: string; }
+export type AssetViewRecord = AssetRecord;`,
+    );
+    project.createSourceFile(
+      '/src/inferred-and-pick.ts',
+      `import type { AssetViewRecord } from '../shared/schema';
+
+export function getInferredAsset() {
+  const record: AssetViewRecord = { id: '1', name: 'item' };
+  return record;
+}
+
+export function getPickedAsset(): Pick<AssetViewRecord, 'id'> {
+  return { id: '1' };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    // 推論戻り値は AssetRecord に解決されるため AssetRecord を import し、
+    // Pick 展開で消えた AssetViewRecord は未使用 import として除外されること
+    expect(writtenContent).toContain(
+      "import type { AssetRecord } from '../shared/schema';",
+    );
+    expect(writtenContent).not.toContain('AssetViewRecord');
+    expect(writtenContent).toContain('getInferredAsset(): AssetRecord;');
+    expect(writtenContent).toContain('getPickedAsset(): { id: string };');
+  });
+
+  it('別名インポートされた外部型を推論戻り値・推論引数で返す場合にもimport typeが補完されること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }`,
+    );
+    project.createSourceFile(
+      '/src/inferred-aliased.ts',
+      `import type { AssetRecord as LocalAsset } from '../shared/schema';
+
+export function getAliasedInferred(x = ({ id: '1' } as LocalAsset)) {
+  const item: LocalAsset = x;
+  return item;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetRecord as LocalAsset } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      'getAliasedInferred(x: LocalAsset): LocalAsset;',
+    );
+  });
+
+  it('srcDirと前方一致する別ディレクトリ（例: src-shared）を外部ファイルとして正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src-shared/schema.ts',
+      `export interface SharedBase { id: string; }
+export type SharedAlias = SharedBase;`,
+    );
+    project.createSourceFile(
+      '/src/api.ts',
+      `import type { SharedAlias } from '../src-shared/schema';
+
+export function getShared(): SharedAlias {
+  return { id: '1' };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { SharedAlias } from '../src-shared/schema';",
+    );
+    expect(writtenContent).not.toContain('export type SharedAlias');
+    expect(writtenContent).toContain('getShared(): SharedAlias;');
+  });
 });
