@@ -1,6 +1,6 @@
 # @ciderjs/gasnuki 使い方ガイド
 
-> **対象バージョン:** 0.5.9  
+> **対象バージョン:** 0.5.10  
 > **対象環境:** Node.js + TypeScript / Google Apps Script クライアントサイド開発  
 > **公式リファレンス:** https://ciderlabs.link/docs/gasnuki/
 
@@ -349,7 +349,7 @@ my-gas-app/
     "push": "clasp push -f"
   },
   "dependencies": {
-    "@ciderjs/gasnuki": "^0.5.9",
+    "@ciderjs/gasnuki": "^0.5.10",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
