@@ -38,7 +38,7 @@ vi.mock('node:fs', () => ({
   }),
 }));
 vi.mock('consola', () => ({
-  consola: { info: vi.fn(), error: vi.fn(), success: vi.fn() },
+  consola: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 
 // pathは実際のモジュールを利用する
@@ -2195,5 +2195,106 @@ export function getShared(): SharedAlias {
     );
     expect(writtenContent).not.toContain('export type SharedAlias');
     expect(writtenContent).toContain('getShared(): SharedAlias;');
+  });
+
+  it('interface経由で参照されるunique symbol付きBrand型エイリアスの__brand宣言を欠落させないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/token.ts',
+      `declare const __brand: unique symbol;
+export type Token = { [__brand]: true };
+export interface Holder { token: Token; }
+export function echo(x: Holder): Holder { return x; }`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain('declare const __brand: unique symbol;');
+    expect(writtenContent).toContain(
+      'export type Token = { [__brand]: true };',
+    );
+    expect(writtenContent).toContain(
+      'export interface Holder { token: Token; }',
+    );
+    expect(writtenContent).toContain('echo(x: Holder): Holder;');
+  });
+
+  it('推論戻り値のプロパティ名と同名の別名インポートを未使用importとして誤出力しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }`,
+    );
+    project.createSourceFile(
+      '/src/label.ts',
+      `import type { AssetRecord as LocalAsset } from '../shared/schema';
+
+export function getLabel() {
+  const item: LocalAsset = { id: 'a' };
+  return { LocalAsset: item.id };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).not.toContain('import type {');
+    expect(writtenContent).toContain('getLabel(): { LocalAsset: string; };');
+  });
+
+  it('異なる外部モジュールから同名の型を取り込む場合は黙殺せず両方出力し警告すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/external/a.ts',
+      'export interface Payload { a: string; }',
+    );
+    project.createSourceFile(
+      '/external/b.ts',
+      'export interface Payload { b: number; }',
+    );
+    project.createSourceFile(
+      '/src/apiA.ts',
+      `import type { Payload } from '../external/a';
+export function fA(p: Payload): void {}`,
+    );
+    project.createSourceFile(
+      '/src/apiB.ts',
+      `import type { Payload } from '../external/b';
+export function fB(p: Payload): void {}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    const { consola } = await import('consola');
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Payload } from '../external/a';",
+    );
+    expect(writtenContent).toContain(
+      "import type { Payload } from '../external/b';",
+    );
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Duplicate external type import 'Payload'"),
+    );
   });
 });

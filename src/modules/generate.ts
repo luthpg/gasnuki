@@ -15,6 +15,7 @@ import {
   SyntaxKind,
   type Type,
   type TypeAliasDeclaration,
+  ts,
   type VariableDeclaration,
 } from 'ts-morph';
 import type { GenerateOptions } from '..';
@@ -42,14 +43,71 @@ const computeSourceHash = (
   return hash.digest('hex');
 };
 
-const escapeRegExp = (s: string): string =>
-  s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-
 const extractLocalImportName = (importSpecifier: string): string => {
   const asIndex = importSpecifier.lastIndexOf(' as ');
   return asIndex !== -1
     ? importSpecifier.slice(asIndex + 4).trim()
     : importSpecifier;
+};
+
+const getLeftmostEntityName = (name: ts.EntityName): string | null => {
+  let current: ts.EntityName = name;
+  while (ts.isQualifiedName(current)) {
+    current = current.left;
+  }
+  return ts.isIdentifier(current) ? current.text : null;
+};
+
+const getLeftmostExpressionName = (expr: ts.Expression): string | null => {
+  let current: ts.Expression = expr;
+  while (ts.isPropertyAccessExpression(current)) {
+    current = current.expression;
+  }
+  return ts.isIdentifier(current) ? current.text : null;
+};
+
+/**
+ * Parses TypeScript code syntactically (without a type checker) and collects
+ * identifier names appearing in type-reference positions only (ignoring property
+ * names, parameter names, comments, and string literals).
+ */
+const collectReferencedTypeNamesFromCode = (code: string): Set<string> => {
+  const names = new Set<string>();
+  const sf = ts.createSourceFile(
+    '__gasnuki_ref_scan.ts',
+    code,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+
+  const visit = (node: ts.Node) => {
+    if (ts.isTypeReferenceNode(node)) {
+      const name = getLeftmostEntityName(node.typeName);
+      if (name != null) {
+        names.add(name);
+      }
+    } else if (ts.isExpressionWithTypeArguments(node)) {
+      const name = getLeftmostExpressionName(node.expression);
+      if (name != null) {
+        names.add(name);
+      }
+    } else if (ts.isTypeQueryNode(node)) {
+      const name = getLeftmostEntityName(node.exprName);
+      if (name != null) {
+        names.add(name);
+      }
+    } else if (ts.isImportTypeNode(node) && node.qualifier != null) {
+      const name = getLeftmostEntityName(node.qualifier);
+      if (name != null) {
+        names.add(name);
+      }
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+  return names;
 };
 
 const ALLOWED_TYPE_DECLARATION_KINDS = [
@@ -786,6 +844,10 @@ export const generateAppsScriptTypes = async ({
   const functionSignatureSymbols = new Set<MorphSymbol>();
   // All symbols to process (for external imports & inlining internal types)
   const symbolsToProcess = new Set<MorphSymbol>();
+  // Separate Pass 2 syntax collection sets so collectSymbolsFromType's visited checks
+  // (`foundSymbols.has(...)`) never skip semantic traversal (e.g. `[__brand]` computed properties).
+  const syntaxFunctionSignatureSymbols = new Set<MorphSymbol>();
+  const syntaxSymbolsToProcess = new Set<MorphSymbol>();
 
   const importsMap = new Map<string, Set<string>>();
   const namespaceImportsMap = new Map<string, Set<string>>();
@@ -995,6 +1057,13 @@ export const generateAppsScriptTypes = async ({
     sourceFile: SourceFile,
     inferredTypeText: string,
   ) => {
+    const inferredTypeNames = collectReferencedTypeNamesFromCode(
+      `type __GasnukiInferred = ${inferredTypeText};`,
+    );
+    if (inferredTypeNames.size === 0) {
+      return;
+    }
+
     for (const importDecl of sourceFile.getImportDeclarations()) {
       const importedFile = importDecl.getModuleSpecifierSourceFile();
       if (!importedFile || !isExternalFile(importedFile.getFilePath())) {
@@ -1005,12 +1074,9 @@ export const generateAppsScriptTypes = async ({
         const importedName = namedImport.getName();
         const aliasNode = namedImport.getAliasNode();
         const localName = aliasNode?.getText() ?? importedName;
-        if (exportedDeclarationNames.has(localName)) {
-          continue;
-        }
-        const escaped = escapeRegExp(localName);
         if (
-          !new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(inferredTypeText)
+          exportedDeclarationNames.has(localName) ||
+          !inferredTypeNames.has(localName)
         ) {
           continue;
         }
@@ -1037,14 +1103,27 @@ export const generateAppsScriptTypes = async ({
       const defaultImport = importDecl.getDefaultImport();
       if (defaultImport) {
         const localName = defaultImport.getText();
-        const escaped = escapeRegExp(localName);
         if (
           !exportedDeclarationNames.has(localName) &&
-          new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`).test(inferredTypeText)
+          inferredTypeNames.has(localName)
         ) {
           const modulePath = resolveExternalModulePath(importedFile);
           if (modulePath) {
             addNamedImport(modulePath, `default as ${localName}`);
+          }
+        }
+      }
+
+      const namespaceImport = importDecl.getNamespaceImport();
+      if (namespaceImport) {
+        const localName = namespaceImport.getText();
+        if (
+          !exportedDeclarationNames.has(localName) &&
+          inferredTypeNames.has(localName)
+        ) {
+          const modulePath = resolveExternalModulePath(importedFile);
+          if (modulePath) {
+            addNamespaceImport(modulePath, localName);
           }
         }
       }
@@ -1073,8 +1152,8 @@ export const generateAppsScriptTypes = async ({
 
       for (const typeParam of func.getTypeParameters()) {
         collectSymbolsFromSyntaxNode(typeParam, [
-          functionSignatureSymbols,
-          symbolsToProcess,
+          syntaxFunctionSignatureSymbols,
+          syntaxSymbolsToProcess,
         ]);
       }
 
@@ -1084,8 +1163,8 @@ export const generateAppsScriptTypes = async ({
         const paramType = param.getType();
         if (paramTypeNode != null) {
           collectSymbolsFromSyntaxNode(paramTypeNode, [
-            functionSignatureSymbols,
-            symbolsToProcess,
+            syntaxFunctionSignatureSymbols,
+            syntaxSymbolsToProcess,
           ]);
         } else {
           collectAliasedImportsForInferredText(
@@ -1102,8 +1181,8 @@ export const generateAppsScriptTypes = async ({
       const returnType = func.getReturnType();
       if (returnTypeNode != null) {
         collectSymbolsFromSyntaxNode(returnTypeNode, [
-          functionSignatureSymbols,
-          symbolsToProcess,
+          syntaxFunctionSignatureSymbols,
+          syntaxSymbolsToProcess,
         ]);
       } else if (!returnType.isVoid()) {
         collectAliasedImportsForInferredText(
@@ -1121,11 +1200,18 @@ export const generateAppsScriptTypes = async ({
       decl.getKind() === SyntaxKind.TypeAliasDeclaration
     ) {
       collectSymbolsFromSyntaxNode(decl, [
-        functionSignatureSymbols,
-        symbolsToProcess,
+        syntaxFunctionSignatureSymbols,
+        syntaxSymbolsToProcess,
       ]);
       collectSymbolsFromType(decl.getType(), symbolsToProcess, decl);
     }
+  }
+
+  for (const sym of syntaxFunctionSignatureSymbols) {
+    functionSignatureSymbols.add(sym);
+  }
+  for (const sym of syntaxSymbolsToProcess) {
+    symbolsToProcess.add(sym);
   }
 
   // 3. Process all dependencies transitively
@@ -1141,11 +1227,7 @@ export const generateAppsScriptTypes = async ({
 
     const symbolName = symbol.getName();
 
-    if (
-      processedSymbols.has(symbolName) ||
-      exportedDeclarationNames.has(symbolName) ||
-      symbolName === '__type'
-    ) {
+    if (exportedDeclarationNames.has(symbolName) || symbolName === '__type') {
       continue;
     }
 
@@ -1180,7 +1262,6 @@ export const generateAppsScriptTypes = async ({
 
         const packageName = resolveExternalModulePath(sourceFile);
         if (packageName) {
-          processedSymbols.add(symbolName);
           addNamedImport(packageName, symbolName);
         }
       } else {
@@ -1193,6 +1274,9 @@ export const generateAppsScriptTypes = async ({
       continue;
     }
 
+    if (processedSymbols.has(symbolName)) {
+      continue;
+    }
     processedSymbols.add(symbolName);
 
     // If it's an internal type (but not directly exported), inline it
@@ -1282,11 +1366,7 @@ export const generateAppsScriptTypes = async ({
   bodyContent += `\n// Auto-generated Types for GoogleAppsScript in client-side code\n\n${clientsideText}`;
 
   // === Generate Imports with Usage Filtering ===
-  const isUsedInBody = (localName: string): boolean => {
-    const escaped = escapeRegExp(localName);
-    const regex = new RegExp(`(?<![\\w$])${escaped}(?![\\w$])`);
-    return regex.test(bodyContent);
-  };
+  const usedTypeNames = collectReferencedTypeNamesFromCode(bodyContent);
 
   const allModulePaths = new Set([
     ...importsMap.keys(),
@@ -1300,27 +1380,31 @@ export const generateAppsScriptTypes = async ({
   });
 
   if (sortedModulePaths.length > 0) {
-    const emittedLocalNames = new Set<string>();
     const importStatements: string[] = [];
+    const localNameSources = new Map<string, string[]>();
+
+    const recordLocalNameSource = (localName: string, modulePath: string) => {
+      let sources = localNameSources.get(localName);
+      if (!sources) {
+        sources = [];
+        localNameSources.set(localName, sources);
+      }
+      sources.push(modulePath);
+    };
 
     for (const modulePath of sortedModulePaths) {
       const finalModulePath = modulePath === '.' ? './index' : modulePath;
 
       const nsImports = [...(namespaceImportsMap.get(modulePath) ?? [])]
         .sort()
-        .filter((localName) => {
-          if (
-            exportedDeclarationNames.has(localName) ||
-            emittedLocalNames.has(localName) ||
-            !isUsedInBody(localName)
-          ) {
-            return false;
-          }
-          emittedLocalNames.add(localName);
-          return true;
-        });
+        .filter(
+          (localName) =>
+            !exportedDeclarationNames.has(localName) &&
+            usedTypeNames.has(localName),
+        );
 
       for (const nsName of nsImports) {
+        recordLocalNameSource(nsName, finalModulePath);
         importStatements.push(
           `import type * as ${nsName} from '${finalModulePath}';`,
         );
@@ -1330,21 +1414,32 @@ export const generateAppsScriptTypes = async ({
         .sort()
         .filter((importSpec) => {
           const localName = extractLocalImportName(importSpec);
-          if (
-            exportedDeclarationNames.has(localName) ||
-            emittedLocalNames.has(localName) ||
-            !isUsedInBody(localName)
-          ) {
-            return false;
-          }
-          emittedLocalNames.add(localName);
-          return true;
+          return (
+            !exportedDeclarationNames.has(localName) &&
+            usedTypeNames.has(localName)
+          );
         });
 
       if (namedImports.length > 0) {
+        for (const importSpec of namedImports) {
+          recordLocalNameSource(
+            extractLocalImportName(importSpec),
+            finalModulePath,
+          );
+        }
         importStatements.push(
           `import type { ${namedImports.join(', ')} } from '${finalModulePath}';`,
         );
+      }
+    }
+
+    if (!quiet) {
+      for (const [localName, sources] of localNameSources) {
+        if (sources.length > 1) {
+          consola.warn?.(
+            `Duplicate external type import '${localName}' detected from multiple modules (${sources.join(', ')}). Use an aliased import (e.g. \`import type { ${localName} as ... }\`) to resolve the collision.`,
+          );
+        }
       }
     }
 
