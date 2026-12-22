@@ -102,6 +102,11 @@ const collectReferencedTypeNamesFromCode = (code: string): Set<string> => {
       if (name != null) {
         names.add(name);
       }
+    } else if (ts.isComputedPropertyName(node)) {
+      const name = getLeftmostExpressionName(node.expression);
+      if (name != null) {
+        names.add(name);
+      }
     }
     ts.forEachChild(node, visit);
   };
@@ -116,6 +121,11 @@ const ALLOWED_TYPE_DECLARATION_KINDS = [
   SyntaxKind.EnumDeclaration,
   SyntaxKind.ClassDeclaration,
   SyntaxKind.ModuleDeclaration,
+];
+
+const ALLOWED_VALUE_DECLARATION_KINDS = [
+  SyntaxKind.VariableDeclaration,
+  SyntaxKind.FunctionDeclaration,
 ];
 
 const findTypeDeclaration = (symbol: MorphSymbol): Node | undefined => {
@@ -133,6 +143,11 @@ const findTypeDeclaration = (symbol: MorphSymbol): Node | undefined => {
     })
   );
 };
+
+const findValueDeclaration = (symbol: MorphSymbol): Node | undefined =>
+  symbol
+    .getDeclarations()
+    .find((d) => ALLOWED_VALUE_DECLARATION_KINDS.includes(d.getKind()));
 
 // Helper to strip import("...") from types
 const cleanType = (t: string) =>
@@ -822,8 +837,12 @@ export const generateAppsScriptTypes = async ({
               compilerNode.name.kind === SyntaxKind.ComputedPropertyName
             ) {
               // @ts-expect-error - has expression
-              const expression = propDecl.getNameNode().getExpression();
-              const s = expression.getSymbol();
+              let exprNode: Node = propDecl.getNameNode().getExpression();
+              while (Node.isPropertyAccessExpression(exprNode)) {
+                exprNode = exprNode.getExpression();
+              }
+              const rawSymbol = exprNode.getSymbol();
+              const s = rawSymbol?.getAliasedSymbol() ?? rawSymbol;
               if (s && !foundSymbols.has(s)) {
                 foundSymbols.add(s);
               }
@@ -849,37 +868,67 @@ export const generateAppsScriptTypes = async ({
   const syntaxFunctionSignatureSymbols = new Set<MorphSymbol>();
   const syntaxSymbolsToProcess = new Set<MorphSymbol>();
 
+  // Symbols referenced via `typeof` or computed property expressions where external value
+  // declarations (`const`, `function`) are valid `import type` targets (never inlined internally).
+  const externalValueQuerySymbols = new Set<MorphSymbol>();
+
   const importsMap = new Map<string, Set<string>>();
   const namespaceImportsMap = new Map<string, Set<string>>();
+  const namedImportCanonicalSymbols = new Map<string, MorphSymbol>();
+  const namespaceImportCanonicalSymbols = new Map<string, MorphSymbol>();
   const inlineDefinitions = new Map<string, string>();
   const processedSymbols = new Set<string>();
   const visitedSymbols = new Set<MorphSymbol>();
 
-  const addNamedImport = (modulePath: string, specifier: string) => {
+  const makeImportKey = (modulePath: string, item: string): string =>
+    `${modulePath}\0${item}`;
+
+  const addNamedImport = (
+    modulePath: string,
+    specifier: string,
+    canonicalSymbol?: MorphSymbol,
+  ) => {
     let set = importsMap.get(modulePath);
     if (!set) {
       set = new Set();
       importsMap.set(modulePath, set);
     }
     set.add(specifier);
+    if (canonicalSymbol != null) {
+      namedImportCanonicalSymbols.set(
+        makeImportKey(modulePath, specifier),
+        canonicalSymbol,
+      );
+    }
   };
 
-  const addNamespaceImport = (modulePath: string, localName: string) => {
+  const addNamespaceImport = (
+    modulePath: string,
+    localName: string,
+    canonicalSymbol?: MorphSymbol,
+  ) => {
     let set = namespaceImportsMap.get(modulePath);
     if (!set) {
       set = new Set();
       namespaceImportsMap.set(modulePath, set);
     }
     set.add(localName);
+    if (canonicalSymbol != null) {
+      namespaceImportCanonicalSymbols.set(
+        makeImportKey(modulePath, localName),
+        canonicalSymbol,
+      );
+    }
   };
 
   /**
-   * Resolves a syntactic identifier node referencing a type (or namespace qualifier)
+   * Resolves a syntactic identifier node referencing a type (or namespace qualifier / value query)
    * and records either its canonical symbol or its renamed/default/namespace import.
    */
   const collectReferencedSymbolFromIdentifier = (
     identNode: Node,
     targetSets: Set<MorphSymbol>[],
+    allowExternalValueDeclaration = false,
   ) => {
     const sym = identNode.getSymbol();
     if (!sym) {
@@ -908,6 +957,9 @@ export const generateAppsScriptTypes = async ({
         aliased != null &&
         aliased.getName() === importedName
       ) {
+        if (allowExternalValueDeclaration) {
+          externalValueQuerySymbols.add(aliased);
+        }
         for (const targetSet of targetSets) {
           targetSet.add(aliased);
         }
@@ -926,14 +978,18 @@ export const generateAppsScriptTypes = async ({
             aliasNode != null
               ? `${importedName} as ${localName}`
               : importedName;
-          addNamedImport(modulePath, specifier);
+          addNamedImport(modulePath, specifier, aliased);
         }
         return;
       }
 
       // Internal re-export of an external symbol with rename (e.g. srcDir re-exporting external file)
       if (aliased != null) {
-        const aliasedDecl = findTypeDeclaration(aliased);
+        const aliasedDecl =
+          findTypeDeclaration(aliased) ??
+          (allowExternalValueDeclaration
+            ? findValueDeclaration(aliased)
+            : undefined);
         const aliasedFile = aliasedDecl?.getSourceFile();
         if (aliasedFile && isExternalFile(aliasedFile.getFilePath())) {
           const modulePath = resolveExternalModulePath(aliasedFile);
@@ -943,9 +999,12 @@ export const generateAppsScriptTypes = async ({
               originalName === localName
                 ? originalName
                 : `${originalName} as ${localName}`;
-            addNamedImport(modulePath, specifier);
+            addNamedImport(modulePath, specifier, aliased);
           }
           return;
+        }
+        if (allowExternalValueDeclaration) {
+          externalValueQuerySymbols.add(aliased);
         }
         for (const targetSet of targetSets) {
           targetSet.add(aliased);
@@ -973,11 +1032,14 @@ export const generateAppsScriptTypes = async ({
       if (importedFile && isExternalFile(importedFile.getFilePath())) {
         const modulePath = resolveExternalModulePath(importedFile);
         if (modulePath) {
-          addNamedImport(modulePath, `default as ${localName}`);
+          addNamedImport(modulePath, `default as ${localName}`, aliased);
         }
         return;
       }
       if (aliased != null) {
+        if (allowExternalValueDeclaration) {
+          externalValueQuerySymbols.add(aliased);
+        }
         for (const targetSet of targetSets) {
           targetSet.add(aliased);
         }
@@ -1001,7 +1063,7 @@ export const generateAppsScriptTypes = async ({
       if (importedFile && isExternalFile(importedFile.getFilePath())) {
         const modulePath = resolveExternalModulePath(importedFile);
         if (modulePath) {
-          addNamespaceImport(modulePath, localName);
+          addNamespaceImport(modulePath, localName, aliased);
         }
       }
       return;
@@ -1009,16 +1071,19 @@ export const generateAppsScriptTypes = async ({
 
     // Case D: Local declaration (same file) or global/built-in symbol
     const targetSymbol = aliased ?? sym;
+    if (allowExternalValueDeclaration) {
+      externalValueQuerySymbols.add(targetSymbol);
+    }
     for (const targetSet of targetSets) {
       targetSet.add(targetSymbol);
     }
   };
 
   /**
-   * Collects type symbols directly referenced in AST syntax nodes (`TypeReference`
-   * and `ExpressionWithTypeArguments`) so type aliases collapsed by TS TypeChecker
-   * (e.g. `export type AssetViewRecord = AssetRecord`, primitive aliases, utility wrappers)
-   * are preserved in `import type` and inlined dependencies.
+   * Collects symbols directly referenced in AST syntax nodes (`TypeReference`,
+   * `ExpressionWithTypeArguments`, `TypeQuery`, and `ComputedPropertyName`) so type
+   * aliases collapsed by TS TypeChecker, `typeof` external value references, and
+   * computed property keys are preserved in `import type` and inlined dependencies.
    */
   const collectSymbolsFromSyntaxNode = (
     rootNode: Node,
@@ -1047,15 +1112,40 @@ export const generateAppsScriptTypes = async ({
       }
       collectReferencedSymbolFromIdentifier(exprNode, targetSets);
     }
+
+    const typeQueries = [
+      ...(Node.isTypeQuery(rootNode) ? [rootNode] : []),
+      ...rootNode.getDescendantsOfKind(SyntaxKind.TypeQuery),
+    ];
+    for (const typeQuery of typeQueries) {
+      let exprNode: Node = typeQuery.getExprName();
+      while (Node.isQualifiedName(exprNode)) {
+        exprNode = exprNode.getLeft();
+      }
+      collectReferencedSymbolFromIdentifier(exprNode, targetSets, true);
+    }
+
+    const computedProps = [
+      ...(Node.isComputedPropertyName(rootNode) ? [rootNode] : []),
+      ...rootNode.getDescendantsOfKind(SyntaxKind.ComputedPropertyName),
+    ];
+    for (const computedProp of computedProps) {
+      let exprNode: Node = computedProp.getExpression();
+      while (Node.isPropertyAccessExpression(exprNode)) {
+        exprNode = exprNode.getExpression();
+      }
+      collectReferencedSymbolFromIdentifier(exprNode, targetSets, true);
+    }
   };
 
   /**
-   * Handles inferred parameter/return type texts where TS printed a renamed or default
-   * external import that is in scope in the function's source file.
+   * Handles inferred parameter/return type texts where TS printed a renamed, default,
+   * or namespace external import that is in scope in the function's source file.
    */
   const collectAliasedImportsForInferredText = (
     sourceFile: SourceFile,
     inferredTypeText: string,
+    shadowedTypeParamNames: ReadonlySet<string> = new Set(),
   ) => {
     const inferredTypeNames = collectReferencedTypeNamesFromCode(
       `type __GasnukiInferred = ${inferredTypeText};`,
@@ -1076,6 +1166,7 @@ export const generateAppsScriptTypes = async ({
         const localName = aliasNode?.getText() ?? importedName;
         if (
           exportedDeclarationNames.has(localName) ||
+          shadowedTypeParamNames.has(localName) ||
           !inferredTypeNames.has(localName)
         ) {
           continue;
@@ -1096,7 +1187,7 @@ export const generateAppsScriptTypes = async ({
             aliasNode != null
               ? `${importedName} as ${localName}`
               : importedName;
-          addNamedImport(modulePath, specifier);
+          addNamedImport(modulePath, specifier, aliased);
         }
       }
 
@@ -1105,11 +1196,13 @@ export const generateAppsScriptTypes = async ({
         const localName = defaultImport.getText();
         if (
           !exportedDeclarationNames.has(localName) &&
+          !shadowedTypeParamNames.has(localName) &&
           inferredTypeNames.has(localName)
         ) {
           const modulePath = resolveExternalModulePath(importedFile);
           if (modulePath) {
-            addNamedImport(modulePath, `default as ${localName}`);
+            const aliased = defaultImport.getSymbol()?.getAliasedSymbol();
+            addNamedImport(modulePath, `default as ${localName}`, aliased);
           }
         }
       }
@@ -1119,11 +1212,13 @@ export const generateAppsScriptTypes = async ({
         const localName = namespaceImport.getText();
         if (
           !exportedDeclarationNames.has(localName) &&
+          !shadowedTypeParamNames.has(localName) &&
           inferredTypeNames.has(localName)
         ) {
           const modulePath = resolveExternalModulePath(importedFile);
           if (modulePath) {
-            addNamespaceImport(modulePath, localName);
+            const aliased = namespaceImport.getSymbol()?.getAliasedSymbol();
+            addNamespaceImport(modulePath, localName, aliased);
           }
         }
       }
@@ -1149,8 +1244,12 @@ export const generateAppsScriptTypes = async ({
               | FunctionExpression);
 
       const funcSourceFile = func.getSourceFile();
+      const funcTypeParams = func.getTypeParameters();
+      const funcTypeParamNames = new Set(
+        funcTypeParams.map((tp) => tp.getName()),
+      );
 
-      for (const typeParam of func.getTypeParameters()) {
+      for (const typeParam of funcTypeParams) {
         collectSymbolsFromSyntaxNode(typeParam, [
           syntaxFunctionSignatureSymbols,
           syntaxSymbolsToProcess,
@@ -1170,6 +1269,7 @@ export const generateAppsScriptTypes = async ({
           collectAliasedImportsForInferredText(
             funcSourceFile,
             cleanType(paramType.getText(func)),
+            funcTypeParamNames,
           );
         }
         // Use 'func' as context node
@@ -1188,6 +1288,7 @@ export const generateAppsScriptTypes = async ({
         collectAliasedImportsForInferredText(
           funcSourceFile,
           cleanType(returnType.getText(func)),
+          funcTypeParamNames,
         );
       }
       // Use 'func' as context node
@@ -1245,7 +1346,12 @@ export const generateAppsScriptTypes = async ({
       continue;
     }
 
-    const declaration = findTypeDeclaration(symbol);
+    const typeDeclaration = findTypeDeclaration(symbol);
+    const valueDeclaration =
+      typeDeclaration == null && externalValueQuerySymbols.has(symbol)
+        ? findValueDeclaration(symbol)
+        : undefined;
+    const declaration = typeDeclaration ?? valueDeclaration;
     if (!declaration) {
       continue;
     }
@@ -1262,15 +1368,20 @@ export const generateAppsScriptTypes = async ({
 
         const packageName = resolveExternalModulePath(sourceFile);
         if (packageName) {
-          addNamedImport(packageName, symbolName);
+          addNamedImport(packageName, symbolName, symbol);
         }
       } else {
         // プロジェクト内の外部ファイル
         const modulePath = resolveExternalModulePath(sourceFile);
         if (modulePath) {
-          addNamedImport(modulePath, symbolName);
+          addNamedImport(modulePath, symbolName, symbol);
         }
       }
+      continue;
+    }
+
+    // Never inline internal runtime value declarations (non-unique-symbol const/function)
+    if (typeDeclaration == null) {
       continue;
     }
 
@@ -1382,6 +1493,26 @@ export const generateAppsScriptTypes = async ({
   if (sortedModulePaths.length > 0) {
     const importStatements: string[] = [];
     const localNameSources = new Map<string, string[]>();
+    const emittedCanonicalSymbols = new Map<string, Set<MorphSymbol>>();
+
+    const isDuplicateCanonicalImport = (
+      localName: string,
+      canonicalSymbol: MorphSymbol | undefined,
+    ): boolean => {
+      if (canonicalSymbol == null) {
+        return false;
+      }
+      const existing = emittedCanonicalSymbols.get(localName);
+      if (existing?.has(canonicalSymbol)) {
+        return true;
+      }
+      if (existing) {
+        existing.add(canonicalSymbol);
+      } else {
+        emittedCanonicalSymbols.set(localName, new Set([canonicalSymbol]));
+      }
+      return false;
+    };
 
     const recordLocalNameSource = (localName: string, modulePath: string) => {
       let sources = localNameSources.get(localName);
@@ -1397,11 +1528,18 @@ export const generateAppsScriptTypes = async ({
 
       const nsImports = [...(namespaceImportsMap.get(modulePath) ?? [])]
         .sort()
-        .filter(
-          (localName) =>
-            !exportedDeclarationNames.has(localName) &&
-            usedTypeNames.has(localName),
-        );
+        .filter((localName) => {
+          if (
+            exportedDeclarationNames.has(localName) ||
+            !usedTypeNames.has(localName)
+          ) {
+            return false;
+          }
+          const canonicalSymbol = namespaceImportCanonicalSymbols.get(
+            makeImportKey(modulePath, localName),
+          );
+          return !isDuplicateCanonicalImport(localName, canonicalSymbol);
+        });
 
       for (const nsName of nsImports) {
         recordLocalNameSource(nsName, finalModulePath);
@@ -1414,10 +1552,16 @@ export const generateAppsScriptTypes = async ({
         .sort()
         .filter((importSpec) => {
           const localName = extractLocalImportName(importSpec);
-          return (
-            !exportedDeclarationNames.has(localName) &&
-            usedTypeNames.has(localName)
+          if (
+            exportedDeclarationNames.has(localName) ||
+            !usedTypeNames.has(localName)
+          ) {
+            return false;
+          }
+          const canonicalSymbol = namedImportCanonicalSymbols.get(
+            makeImportKey(modulePath, importSpec),
           );
+          return !isDuplicateCanonicalImport(localName, canonicalSymbol);
         });
 
       if (namedImports.length > 0) {

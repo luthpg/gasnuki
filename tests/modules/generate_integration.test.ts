@@ -292,4 +292,108 @@ export function getRawAsset(): AssetRecord {
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('Computed properties, canonical-symbol alias deduplication, shadowed type params, and external typeof compile cleanly under strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/shared/brand.ts`,
+      `export declare const brand: unique symbol;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/model.ts`,
+      `export interface Model { id: string; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/barrelA.ts`,
+      `export type { Model } from './model';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/barrelB.ts`,
+      `export type { Model } from './model';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/config.ts`,
+      `export const extConfig = { mode: 'prod', nested: { retries: 3 } } as const;
+export function extHelper(v: string): number { return v.length; }
+const defaultConfig = { debug: false } as const;
+export default defaultConfig;`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/server/a.ts`,
+      `import { brand as Brand } from '../shared/brand';
+import type { Model as LocalModel } from '../shared/barrelA';
+import type { Model as T } from '../shared/model';
+import defaultConfig, { extConfig, extHelper } from '../shared/config';
+import * as ConfigNS from '../shared/config';
+
+declare const raw: unknown;
+
+export function getToken() {
+  return { [Brand]: true as const };
+}
+
+export function useModelA(m: LocalModel): LocalModel {
+  return m;
+}
+
+export function identity<T>(x = raw as T) {
+  return x;
+}
+
+export function useConfig(
+  a: typeof extConfig,
+  b: typeof extConfig.nested,
+  c: typeof defaultConfig,
+  d: typeof ConfigNS.extConfig,
+): typeof extHelper {
+  return extHelper;
+}`,
+    );
+
+    project.createSourceFile(
+      `${projectPath}/server/b.ts`,
+      `import type { Model as LocalModel } from '../shared/barrelB';
+
+export function useModelB(m: LocalModel): LocalModel {
+  return m;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });
