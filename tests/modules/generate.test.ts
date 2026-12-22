@@ -2744,4 +2744,121 @@ export function qB(p: QuietCollision): void { void p; }`,
       ),
     );
   });
+
+  it('内部バレル経由で外部モジュールの別名export（export { Priv as Pub } / export default）を取り込む場合、非公開宣言名ではなく公開export名をimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `interface Priv { id: string; }
+function privFn(s: string): number { return s.length; }
+function defFn(n: number): string { return String(n); }
+export type { Priv as Pub };
+export { privFn as pubFn };
+export default defFn;`,
+    );
+    project.createSourceFile(
+      '/src/barrel.ts',
+      `export type { Pub } from '../shared/ext';
+export { pubFn, default as myDef } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      '/src/use-internal-barrel.ts',
+      `import type { Pub, Pub as L } from './barrel';
+import { myDef, pubFn } from './barrel';
+
+export function annotatedAlias(x: L): L {
+  return x;
+}
+
+export function annotatedUnaliased(x: Pub): Pub {
+  return x;
+}
+
+export function inferredAlias() {
+  const x: L = { id: '1' };
+  return x;
+}
+
+export function inferredValues() {
+  return { pubFn, myDef };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Pub, Pub as L, default as myDef, pubFn } from '../shared/ext';",
+    );
+    expect(writtenContent).not.toContain('Priv');
+    expect(writtenContent).not.toContain('privFn');
+    expect(writtenContent).not.toContain('defFn');
+  });
+
+  it('推論された関数型・条件型inferの内側で束縛される型パラメータと同名の外部importを誤出力せず、制約・外側参照・内側typeofは保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `export interface Item { id: string; }
+export interface ConstraintItem { tag: string; }
+export interface U { name: string; }
+export interface V { count: number; }
+export function fn(s: string): number { return s.length; }`,
+    );
+    project.createSourceFile(
+      '/src/inner-scope.ts',
+      `import {
+  fn as ShadowedFn,
+  type ConstraintItem,
+  type Item,
+  type U,
+  type V,
+} from '../shared/ext';
+
+export function innerShadowOnly() {
+  const sample: Item = { id: 'x' };
+  void sample;
+  return <Item>(x: Item) => x;
+}
+
+export function innerConstraintOuter() {
+  return <T extends ConstraintItem>(x: T) => x;
+}
+
+export function innerShadowWithTypeof() {
+  return <ShadowedFn>(x: ShadowedFn) => ({ x, fn: ShadowedFn });
+}
+
+export function innerInferOnly() {
+  const sample: U = { name: 'a' };
+  void sample;
+  return {} as <T>(v: T) => T extends Array<infer U> ? U : never;
+}
+
+export function innerInferWithOuterFalse() {
+  return {} as <T>(v: T) => T extends Array<infer V> ? V : V;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ConstraintItem, V, fn as ShadowedFn } from '../shared/ext';",
+    );
+    expect(writtenContent).not.toMatch(/import type[^;]*\bItem\b/);
+    expect(writtenContent).not.toMatch(/import type[^;]*\bU\b/);
+  });
 });

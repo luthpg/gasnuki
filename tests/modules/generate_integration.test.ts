@@ -574,4 +574,116 @@ export function useAmbientAndMixed(
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('Internal barrel renamed/default exports and lexically bound inner type parameters compile cleanly under strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/shared/ext.ts`,
+      `interface Priv { id: string; }
+function privFn(s: string): number { return s.length; }
+function defFn(n: number): string { return String(n); }
+export type { Priv as Pub };
+export { privFn as pubFn };
+export default defFn;
+export interface Item { id: string; }
+export interface ConstraintItem { tag: string; }
+export interface U { name: string; }
+export interface V { count: number; }
+export function extHelper(s: string): number { return s.length; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/barrel.ts`,
+      `export type { Pub } from '../shared/ext';
+export { pubFn, default as myDef } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import type { Pub, Pub as L } from './barrel';
+import { myDef, pubFn } from './barrel';
+import {
+  extHelper as ShadowedFn,
+  type ConstraintItem,
+  type Item,
+  type U,
+  type V,
+} from '../shared/ext';
+
+export function useAnnotatedAlias(x: L): L {
+  return x;
+}
+
+export function useAnnotatedPub(x: Pub): Pub {
+  return x;
+}
+
+export function useInferredAlias() {
+  const x: L = { id: '1' };
+  return x;
+}
+
+export function useInferredBarrelValues() {
+  return { pubFn, myDef };
+}
+
+export function useInnerGenericShadow() {
+  const sample: Item = { id: 'x' };
+  void sample;
+  return <Item>(x: Item) => x;
+}
+
+export function useInnerGenericConstraint() {
+  return <T extends ConstraintItem>(x: T) => x;
+}
+
+export function useInnerGenericTypeof() {
+  return <ShadowedFn>(x: ShadowedFn) => ({ x, fn: ShadowedFn });
+}
+
+export function useInnerConditionalInfer() {
+  const sample: U = { name: 'a' };
+  void sample;
+  return {} as <T>(v: T) => T extends Array<infer U> ? U : never;
+}
+
+export function useInnerConditionalOuterFalse() {
+  return {} as <T>(v: T) => T extends Array<infer V> ? V : V;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });
