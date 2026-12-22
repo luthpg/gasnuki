@@ -2861,4 +2861,126 @@ export function innerInferWithOuterFalse() {
     expect(writtenContent).not.toMatch(/import type[^;]*\bItem\b/);
     expect(writtenContent).not.toMatch(/import type[^;]*\bU\b/);
   });
+
+  it('内部バレル経由のdefault再公開（export { default } / export type { default }）を型注釈・推論戻り値・関数typeofで正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/default-type.ts',
+      `interface DefaultModel { id: string; }
+export default DefaultModel;`,
+    );
+    project.createSourceFile(
+      '/shared/default-fn.ts',
+      `export default function defaultFn(s: string): number { return s.length; }`,
+    );
+    project.createSourceFile(
+      '/src/barrel-default.ts',
+      `export type { default } from '../shared/default-type';`,
+    );
+    project.createSourceFile(
+      '/src/barrel-default-fn.ts',
+      `export { default } from '../shared/default-fn';`,
+    );
+    project.createSourceFile(
+      '/src/use-barrel-default.ts',
+      `import type X from './barrel-default';
+import defFnAlias from './barrel-default-fn';
+
+export function useAnnotatedDefault(x: X): X {
+  return x;
+}
+
+export function useInferredDefault() {
+  const value: X = { id: '1' };
+  return value;
+}
+
+export function useInferredDefaultFn() {
+  return defFnAlias;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as X } from '../shared/default-type';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as defFnAlias } from '../shared/default-fn';",
+    );
+    expect(writtenContent).toContain('useAnnotatedDefault(x: X): X;');
+    expect(writtenContent).toContain('useInferredDefault(): X;');
+    expect(writtenContent).toContain(
+      'useInferredDefaultFn(): typeof defFnAlias;',
+    );
+  });
+
+  it('文字列リテラルexport名は通常識別子名と共存する場合に識別子名を優先し、非識別子名のみ・直接importでも引用符付きで出力すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/with-ident.ts',
+      `export type { Model as "foo-bar" };
+export interface Model { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/str-only.ts',
+      `interface Priv { code: number; }
+export type { Priv as "baz-qux" };`,
+    );
+    project.createSourceFile(
+      '/shared/direct-str.ts',
+      `interface DirectPriv { ok: boolean; }
+export type { DirectPriv as "a as \\"b\\"" };`,
+    );
+    project.createSourceFile(
+      '/src/barrel-str.ts',
+      `export type { Model as PublicModel } from '../shared/with-ident';
+export type { "baz-qux" as PublicStrOnly } from '../shared/str-only';`,
+    );
+    project.createSourceFile(
+      '/src/use-str-exports.ts',
+      `import type { PublicModel as LocalModel, PublicStrOnly as LocalStrOnly } from './barrel-str';
+import type { "a as \\"b\\"" as LocalDirect } from '../shared/direct-str';
+
+export function usePreferIdent(x: LocalModel): LocalModel {
+  return x;
+}
+
+export function useStrOnly(x: LocalStrOnly): LocalStrOnly {
+  return x;
+}
+
+export function useDirectInferred() {
+  const value: LocalDirect = { ok: true };
+  return value;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Model as LocalModel } from '../shared/with-ident';",
+    );
+    expect(writtenContent).toContain(
+      `import type { "baz-qux" as LocalStrOnly } from '../shared/str-only';`,
+    );
+    expect(writtenContent).toContain(
+      `import type { "a as \\"b\\"" as LocalDirect } from '../shared/direct-str';`,
+    );
+    expect(writtenContent).not.toContain('foo-bar');
+  });
 });

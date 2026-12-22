@@ -224,6 +224,39 @@ const collectReferencedTypeNamesFromCode = (code: string): Set<string> => {
   return new Set([...typeNames, ...namespaceNames, ...valueNames]);
 };
 
+const isValidIdentifierExportName = (name: string): boolean => {
+  if (name.length === 0 || name.includes('\\')) {
+    return false;
+  }
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    false,
+    ts.LanguageVariant.Standard,
+    name,
+  );
+  const token = scanner.scan();
+  return (
+    (token === ts.SyntaxKind.Identifier ||
+      (token >= ts.SyntaxKind.FirstKeyword &&
+        token <= ts.SyntaxKind.LastKeyword)) &&
+    scanner.scan() === ts.SyntaxKind.EndOfFileToken
+  );
+};
+
+const formatNamedImportSpecifier = (
+  exportedName: string,
+  localName: string,
+): string => {
+  const isIdent = isValidIdentifierExportName(exportedName);
+  if (isIdent && exportedName === localName) {
+    return exportedName;
+  }
+  const formattedExported = isIdent
+    ? exportedName
+    : JSON.stringify(exportedName);
+  return `${formattedExported} as ${localName}`;
+};
+
 const resolveExportedNameInFile = (
   file: SourceFile,
   canonicalSymbol: MorphSymbol,
@@ -238,18 +271,38 @@ const resolveExportedNameInFile = (
       );
     }) ?? false;
 
+  const canonicalName = canonicalSymbol.getName();
+  if (
+    preferredName != null &&
+    isValidIdentifierExportName(preferredName) &&
+    matchesSymbol(exportedDeclarationsMap.get(preferredName))
+  ) {
+    return preferredName;
+  }
+  if (
+    isValidIdentifierExportName(canonicalName) &&
+    matchesSymbol(exportedDeclarationsMap.get(canonicalName))
+  ) {
+    return canonicalName;
+  }
+
+  let fallbackNonIdentifier: string | undefined;
+  for (const [exportName, decls] of exportedDeclarationsMap) {
+    if (!matchesSymbol(decls)) {
+      continue;
+    }
+    if (isValidIdentifierExportName(exportName)) {
+      return exportName;
+    }
+    fallbackNonIdentifier ??= exportName;
+  }
   if (
     preferredName != null &&
     matchesSymbol(exportedDeclarationsMap.get(preferredName))
   ) {
     return preferredName;
   }
-  for (const [exportName, decls] of exportedDeclarationsMap) {
-    if (matchesSymbol(decls)) {
-      return exportName;
-    }
-  }
-  return canonicalSymbol.getName();
+  return fallbackNonIdentifier ?? canonicalName;
 };
 
 const ALLOWED_TYPE_DECLARATION_KINDS = [
@@ -1086,10 +1139,7 @@ export const generateAppsScriptTypes = async ({
         aliased,
         localName,
       );
-      const specifier =
-        exportedName === localName
-          ? exportedName
-          : `${exportedName} as ${localName}`;
+      const specifier = formatNamedImportSpecifier(exportedName, localName);
       addNamedImport(modulePath, specifier, aliased);
     }
     return true;
@@ -1150,7 +1200,7 @@ export const generateAppsScriptTypes = async ({
         if (modulePath) {
           const specifier =
             aliasNode != null
-              ? `${importedName} as ${localName}`
+              ? formatNamedImportSpecifier(importedName, localName)
               : importedName;
           addNamedImport(modulePath, specifier, aliased);
         }
@@ -1202,6 +1252,15 @@ export const generateAppsScriptTypes = async ({
         return;
       }
       if (aliased != null) {
+        if (
+          tryAddInternalReexportAsExternalImport(
+            aliased,
+            localName,
+            allowExternalValueDeclaration,
+          )
+        ) {
+          return;
+        }
         if (allowExternalValueDeclaration) {
           externalValueQuerySymbols.add(aliased);
         }
@@ -1379,7 +1438,7 @@ export const generateAppsScriptTypes = async ({
           if (modulePath) {
             const specifier =
               aliasNode != null
-                ? `${importedName} as ${localName}`
+                ? formatNamedImportSpecifier(importedName, localName)
                 : importedName;
             addNamedImport(modulePath, specifier, aliased);
           }
@@ -1405,10 +1464,6 @@ export const generateAppsScriptTypes = async ({
         }
       }
 
-      if (!isImportedFileExternal) {
-        continue;
-      }
-
       const defaultImport = importDecl.getDefaultImport();
       if (defaultImport) {
         const localName = defaultImport.getText();
@@ -1416,12 +1471,24 @@ export const generateAppsScriptTypes = async ({
           !exportedDeclarationNames.has(localName) &&
           isReferencedInInferred(localName)
         ) {
-          const modulePath = resolveExternalModulePath(importedFile);
-          if (modulePath) {
-            const aliased = defaultImport.getSymbol()?.getAliasedSymbol();
-            addNamedImport(modulePath, `default as ${localName}`, aliased);
+          const aliased = defaultImport.getSymbol()?.getAliasedSymbol();
+          if (isImportedFileExternal) {
+            const modulePath = resolveExternalModulePath(importedFile);
+            if (modulePath) {
+              addNamedImport(modulePath, `default as ${localName}`, aliased);
+            }
+          } else if (aliased != null) {
+            tryAddInternalReexportAsExternalImport(
+              aliased,
+              localName,
+              valueNames.has(localName),
+            );
           }
         }
+      }
+
+      if (!isImportedFileExternal) {
+        continue;
       }
 
       const namespaceImport = importDecl.getNamespaceImport();

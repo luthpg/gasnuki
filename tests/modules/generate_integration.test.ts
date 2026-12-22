@@ -686,4 +686,117 @@ export function useInnerConditionalOuterFalse() {
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('Internal barrel default re-exports and quoted non-identifier export names compile cleanly under strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/shared/default-class.ts`,
+      `export default class DefaultRecord {
+  id = '1';
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/default-fn.ts`,
+      `export default function defaultHelper(s: string): number {
+  return s.length;
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/with-ident.ts`,
+      `export type { Model as "foo-bar" };
+export interface Model { id: string; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/str-only.ts`,
+      `interface Priv { code: number; }
+export type { Priv as "baz-qux" };`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/direct-str.ts`,
+      `interface DirectPriv { ok: boolean; }
+export type { DirectPriv as "a as \\"b\\"" };`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/barrel.ts`,
+      `export type { Model as PublicModel } from '../shared/with-ident';
+export type { "baz-qux" as PublicStrOnly } from '../shared/str-only';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/barrel-default-type.ts`,
+      `export { default } from '../shared/default-class';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/barrel-default-fn.ts`,
+      `export { default } from '../shared/default-fn';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import DefaultX from './barrel-default-type';
+import defaultFnAlias from './barrel-default-fn';
+import type { PublicModel as LocalModel, PublicStrOnly as LocalStrOnly } from './barrel';
+import type { "a as \\"b\\"" as LocalDirect } from '../shared/direct-str';
+
+export function useDefaultAnnotated(x: DefaultX): DefaultX {
+  return x;
+}
+
+export function useDefaultInferred() {
+  const value: DefaultX = { id: '1' };
+  return value;
+}
+
+export function useDefaultFnInferred() {
+  return defaultFnAlias;
+}
+
+export function usePreferIdent(x: LocalModel): LocalModel {
+  return x;
+}
+
+export function useStrOnly(x: LocalStrOnly): LocalStrOnly {
+  return x;
+}
+
+export function useDirectStrInferred() {
+  const value: LocalDirect = { ok: true };
+  return value;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });
