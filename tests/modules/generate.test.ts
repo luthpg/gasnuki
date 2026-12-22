@@ -2466,4 +2466,282 @@ export function useExternalValues(
     expect(writtenContent).toContain('b: typeof extObj.nested');
     expect(writtenContent).toContain('): typeof extFn;');
   });
+
+  it('型パラメータと同名でも推論型のtypeof・計算プロパティ・名前空間修飾が参照する外部importを保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/values.ts',
+      `export function value(n: number): string { return String(n); }
+export default function defaultFn(n: number): string { return String(n); }
+export interface Item { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/ns.ts',
+      `export interface Item { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/brand.ts',
+      `export declare const brand: unique symbol;`,
+    );
+    project.createSourceFile(
+      '/src/shadowed-value-ref.ts',
+      `import { value as T } from '../shared/values';
+import U from '../shared/values';
+import * as V from '../shared/values';
+import { brand as B } from '../shared/brand';
+import type * as N from '../shared/ns';
+
+export function retAliased<T>(x: T) {
+  return { x, fn: T };
+}
+
+export function paramAliased<T>(x: T, cb = T) {
+  return { x, cb };
+}
+
+export function retDefault<U>(x: U) {
+  return { x, fn: U };
+}
+
+export function retNamespace<V>(x: V) {
+  return { x, ns: V };
+}
+
+export function retComputed<B>(x: B) {
+  return { [B]: x };
+}
+
+export function retQualifiedNs<N>(x: N) {
+  const item: N.Item = { id: '1' };
+  return { x, item };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { brand as B } from '../shared/brand';",
+    );
+    expect(writtenContent).toContain("import type * as N from '../shared/ns';");
+    expect(writtenContent).toContain(
+      "import type * as V from '../shared/values';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as U, value as T } from '../shared/values';",
+    );
+    expect(writtenContent).toContain(
+      'retAliased<T>(x: T): { x: T; fn: typeof T; };',
+    );
+    expect(writtenContent).toContain(
+      'paramAliased<T>(x: T, cb: typeof T): { x: T; cb: typeof T; };',
+    );
+    expect(writtenContent).toContain(
+      'retDefault<U>(x: U): { x: U; fn: typeof U; };',
+    );
+    expect(writtenContent).toContain(
+      'retNamespace<V>(x: V): { x: V; ns: typeof V; };',
+    );
+    expect(writtenContent).toContain('retComputed<B>(x: B): { [B]: B; };');
+    expect(writtenContent).toContain(
+      'retQualifiedNs<N>(x: N): { x: N; item: N.Item; };',
+    );
+  });
+
+  it('通常名の外部関数を推論戻り値・推論引数・内部/外部バレル経由・型パラメータ同名でtypeof参照する場合もimportを生成すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `export function directFn(x: string): number { return x.length; }
+export function viaInternalFn(x: string): number { return x.length; }
+export function viaExtBarrelFn(x: string): number { return x.length; }
+export function T(x: string): number { return x.length; }`,
+    );
+    project.createSourceFile(
+      '/shared/barrel.ts',
+      `export { viaExtBarrelFn } from './ext';`,
+    );
+    project.createSourceFile(
+      '/src/reexport.ts',
+      `export { viaInternalFn } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      '/src/inferred-unrenamed.ts',
+      `import { directFn, T } from '../shared/ext';
+import { viaExtBarrelFn } from '../shared/barrel';
+import { viaInternalFn } from './reexport';
+
+export function getDirectFn() {
+  return directFn;
+}
+
+export function useDirectFn(cb = directFn) {
+  return cb('ok');
+}
+
+export function getViaInternal() {
+  return viaInternalFn;
+}
+
+export function getViaExtBarrel() {
+  return viaExtBarrelFn;
+}
+
+export function withShadowedUnrenamed<T>(x: T) {
+  return { x, fn: T };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { T, directFn, viaExtBarrelFn, viaInternalFn } from '../shared/ext';",
+    );
+    expect(writtenContent).toContain('getDirectFn(): typeof directFn;');
+    expect(writtenContent).toContain(
+      'useDirectFn(cb: typeof directFn): number;',
+    );
+    expect(writtenContent).toContain('getViaInternal(): typeof viaInternalFn;');
+    expect(writtenContent).toContain(
+      'getViaExtBarrel(): typeof viaExtBarrelFn;',
+    );
+    expect(writtenContent).toContain(
+      'withShadowedUnrenamed<T>(x: T): { x: T; fn: typeof T; };',
+    );
+  });
+
+  it('srcDir外のグローバル宣言ファイルおよびモジュール内declare globalの型・値をimport対象から除外し、通常exportは保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/ambient/globals.d.ts',
+      `declare const APP_REV: number;
+declare const GLOBAL_BRAND: unique symbol;
+interface GlobalConfig { env: string; }`,
+    );
+    project.createSourceFile(
+      '/ambient/augment.d.ts',
+      `export {};
+declare global {
+  const AUG_REV: number;
+  interface AugConfig { enabled: boolean; }
+  namespace AugNS {
+    const VERSION: string;
+    interface Info { name: string; }
+  }
+}`,
+    );
+    project.createSourceFile(
+      '/shared/mixed.ts',
+      `export interface ExportedDto { id: string; }
+export function exportedHelper(v: string): number { return v.length; }
+declare global {
+  const MIXED_GLOBAL: number;
+  interface MixedGlobalType { flag: boolean; }
+}`,
+    );
+    project.createSourceFile(
+      '/src/use-globals.ts',
+      `import { exportedHelper, type ExportedDto } from '../shared/mixed';
+
+export function useGlobals(
+  cfg: GlobalConfig,
+  aug: AugConfig,
+  info: AugNS.Info,
+  dto: ExportedDto,
+  mixed: MixedGlobalType,
+): {
+  rev: typeof APP_REV;
+  augRev: typeof AUG_REV;
+  nsVer: typeof AugNS.VERSION;
+  brand: { [GLOBAL_BRAND]: true };
+  mixedRev: typeof MIXED_GLOBAL;
+  helper: typeof exportedHelper;
+} {
+  void cfg;
+  void aug;
+  void info;
+  void dto;
+  void mixed;
+  return {
+    rev: APP_REV,
+    augRev: AUG_REV,
+    nsVer: AugNS.VERSION,
+    brand: { [GLOBAL_BRAND]: true },
+    mixedRev: MIXED_GLOBAL,
+    helper: exportedHelper,
+  };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ExportedDto, exportedHelper } from '../shared/mixed';",
+    );
+    expect(writtenContent).not.toContain('../ambient/globals');
+    expect(writtenContent).not.toContain('../ambient/augment');
+    expect(writtenContent).not.toMatch(/import type[^;]*MIXED_GLOBAL/);
+    expect(writtenContent).not.toMatch(/import type[^;]*MixedGlobalType/);
+    expect(writtenContent).toContain('rev: typeof APP_REV;');
+    expect(writtenContent).toContain('augRev: typeof AUG_REV;');
+    expect(writtenContent).toContain('nsVer: typeof AugNS.VERSION;');
+  });
+
+  it('quiet: true（CLI watch / Vite相当）でも異なる外部モジュール間の同名型衝突警告を出力すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/external/a.ts',
+      'export interface QuietCollision { a: string; }',
+    );
+    project.createSourceFile(
+      '/external/b.ts',
+      'export interface QuietCollision { b: number; }',
+    );
+    project.createSourceFile(
+      '/src/qa.ts',
+      `import type { QuietCollision } from '../external/a';
+export function qA(p: QuietCollision): void { void p; }`,
+    );
+    project.createSourceFile(
+      '/src/qb.ts',
+      `import type { QuietCollision } from '../external/b';
+export function qB(p: QuietCollision): void { void p; }`,
+    );
+
+    const { consola } = await import('consola');
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    expect(consola.info).not.toHaveBeenCalled();
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Duplicate external type import 'QuietCollision'",
+      ),
+    );
+  });
 });

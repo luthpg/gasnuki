@@ -396,4 +396,182 @@ export function useModelB(m: LocalModel): LocalModel {
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('Shadowed type-param value/namespace refs, unrenamed inferred external typeof, and ambient/declare-global declarations compile cleanly with zero diagnostics', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/ambient/globals.d.ts`,
+      `declare const APP_REV: number;
+declare const GLOBAL_BRAND: unique symbol;
+interface GlobalConfig { env: string; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/ambient/augment.d.ts`,
+      `export {};
+declare global {
+  const AUG_REV: number;
+  interface AugConfig { enabled: boolean; }
+  namespace AugNS {
+    const VERSION: string;
+    interface Info { name: string; }
+  }
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/values.ts`,
+      `export function value(n: number): string { return String(n); }
+export default function defaultValue(n: number): string { return String(n); }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/ns.ts`,
+      `export interface Item { id: string; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/brand.ts`,
+      `export declare const brand: unique symbol;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/ext.ts`,
+      `export function extFn(x: string): number { return x.length; }
+export function viaBarrelFn(x: string): number { return x.length; }
+export function S(x: string): number { return x.length; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/mixed.ts`,
+      `export interface ExportedCfg { ok: boolean; }
+export function exportedFn(): number { return 1; }
+declare global {
+  const MIXED_GLOBAL: number;
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/ext-fn-pkg/index.d.ts`,
+      `export declare function pkgFn(v: string): number;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/reexport.ts`,
+      `export { viaBarrelFn } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/shadowed-unrenamed.ts`,
+      `import { S } from '../shared/ext';
+
+export function shadowedUnrenamed<S>(x: S) {
+  return { x, fn: S };
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import { value as T } from '../shared/values';
+import U from '../shared/values';
+import * as V from '../shared/values';
+import type * as N from '../shared/ns';
+import { brand as B } from '../shared/brand';
+import { extFn, S as AliasedExtFn } from '../shared/ext';
+import { viaBarrelFn } from './reexport';
+import { exportedFn, type ExportedCfg } from '../shared/mixed';
+import { pkgFn } from 'ext-fn-pkg';
+
+export function shadowedAliased<T>(x: T, cb = T) {
+  return { x, cb };
+}
+
+export function shadowedDefault<U>(x: U) {
+  return { x, fn: U };
+}
+
+export function shadowedNamespace<V>(x: V) {
+  return { x, ns: V };
+}
+
+export function shadowedComputed<B>(x: B) {
+  return { [B]: x };
+}
+
+export function shadowedQualified<N>(x: N) {
+  const item: N.Item = { id: '1' };
+  return { x, item };
+}
+
+export function inferredUnrenamed(cb = extFn) {
+  void cb;
+  return extFn;
+}
+
+export function inferredInternalBarrel() {
+  return viaBarrelFn;
+}
+
+export function inferredNodeModuleFn() {
+  return pkgFn;
+}
+
+export function inferredAliasedValue() {
+  return AliasedExtFn;
+}
+
+export function useAmbientAndMixed(
+  cfg: GlobalConfig,
+  aug: AugConfig,
+  info: AugNS.Info,
+  exp: ExportedCfg,
+): {
+  rev: typeof APP_REV;
+  augRev: typeof AUG_REV;
+  nsVer: typeof AugNS.VERSION;
+  brand: { [GLOBAL_BRAND]: true };
+  mixedRev: typeof MIXED_GLOBAL;
+  fn: typeof exportedFn;
+} {
+  void cfg;
+  void aug;
+  void info;
+  void exp;
+  return {
+    rev: APP_REV,
+    augRev: AUG_REV,
+    nsVer: AugNS.VERSION,
+    brand: { [GLOBAL_BRAND]: true },
+    mixedRev: MIXED_GLOBAL,
+    fn: exportedFn,
+  };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });
