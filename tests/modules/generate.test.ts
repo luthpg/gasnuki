@@ -38,7 +38,7 @@ vi.mock('node:fs', () => ({
   }),
 }));
 vi.mock('consola', () => ({
-  consola: { info: vi.fn(), error: vi.fn(), success: vi.fn() },
+  consola: { info: vi.fn(), warn: vi.fn(), error: vi.fn(), success: vi.fn() },
 }));
 
 // pathは実際のモジュールを利用する
@@ -1704,6 +1704,1625 @@ export function useLodash(ld: LoDashStatic) {}`,
     expect(writeFileSync).toHaveBeenCalledWith(
       '/abs/out/out.ts',
       expect.stringContaining('absFunc(): void;'),
+    );
+  });
+
+  // ==============================
+  // Type Alias Import Tests
+  // ==============================
+
+  it('外部ファイルの直接型エイリアス（export type Alias = Base）をimport typeに含め、未使用の基底型を除外すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord {
+  id: string;
+  name: string;
+}
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };`,
+    );
+    project.createSourceFile(
+      '/src/api/ledger-api.ts',
+      `import type { ApiResult, AssetViewRecord } from '../../shared/schema';
+
+export function listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetViewRecord } from '../../shared/schema';",
+    );
+    expect(writtenContent).not.toContain('AssetRecord');
+    expect(writtenContent).toContain(
+      'listAssets(includeDeleted: boolean): ApiResult<AssetViewRecord[]>;',
+    );
+  });
+
+  it('外部ファイルの直接型エイリアスと基底型の両方が使われる場合、両方ともimport typeに含めること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T };`,
+    );
+    project.createSourceFile(
+      '/src/api/ledger-api.ts',
+      `import type { ApiResult, AssetRecord, AssetViewRecord } from '../../shared/schema';
+
+export function getRawAsset(): AssetRecord {
+  return { id: '1' };
+}
+export function listAssets(): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetRecord, AssetViewRecord } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain('getRawAsset(): AssetRecord;');
+    expect(writtenContent).toContain(
+      'listAssets(): ApiResult<AssetViewRecord[]>;',
+    );
+  });
+
+  it('連鎖・プリミティブ・ユーティリティラップ・インデックスアクセス型エイリアス、型述語、型パラメータ制約、アロー関数を正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; name: string; }
+export type AssetViewRecord = AssetRecord;
+export type ChainedView = AssetViewRecord;
+export type UserId = string;
+export type ReadonlyAsset = Readonly<AssetRecord>;
+export type AssetId = AssetRecord['id'];`,
+    );
+    project.createSourceFile(
+      '/src/aliases.ts',
+      `import type {
+  AssetId,
+  AssetViewRecord,
+  ChainedView,
+  ReadonlyAsset,
+  UserId,
+} from '../shared/schema';
+
+export function checkAliases(
+  a: ChainedView,
+  b: UserId,
+  c: ReadonlyAsset,
+): AssetId {
+  return a.id;
+}
+
+export function isAsset(value: unknown): value is AssetViewRecord {
+  return value != null;
+}
+
+export function withConstraint<T extends AssetViewRecord = AssetViewRecord>(
+  item: T,
+): T {
+  return item;
+}
+
+export const arrowWithAlias = (id: UserId): ChainedView => ({
+  id,
+  name: 'arrow',
+});
+
+export const exprWithAlias = function (item: ReadonlyAsset): AssetId {
+  return item.id;
+};`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetId, AssetViewRecord, ChainedView, ReadonlyAsset, UserId } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      'checkAliases(a: ChainedView, b: UserId, c: ReadonlyAsset): AssetId;',
+    );
+    expect(writtenContent).toContain(
+      'isAsset(value: unknown): value is AssetViewRecord;',
+    );
+    expect(writtenContent).toContain(
+      'withConstraint<T extends AssetViewRecord = AssetViewRecord>(item: T): T;',
+    );
+    expect(writtenContent).toContain(
+      'arrowWithAlias(id: UserId): ChainedView;',
+    );
+    expect(writtenContent).toContain(
+      'exprWithAlias(item: ReadonlyAsset): AssetId;',
+    );
+  });
+
+  it('srcDir内のinterface・extends・アンダースコア末尾内部型から参照される外部型エイリアスを正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type UserId = string;`,
+    );
+    project.createSourceFile(
+      '/src/types.ts',
+      `import type { AssetViewRecord, UserId } from '../shared/schema';
+
+export interface LedgerResponse {
+  items: AssetViewRecord[];
+  ownerId: UserId;
+}
+
+export interface ExtendedView extends AssetViewRecord {
+  extra: boolean;
+}
+
+type InternalView_ = AssetViewRecord;
+type InternalBox_ = {
+  view: InternalView_;
+};
+
+export function getLedger(): LedgerResponse {
+  return { items: [], ownerId: 'u1' };
+}
+
+export function getExtended(): ExtendedView {
+  return { id: '1', extra: true };
+}
+
+export function getBox(): InternalBox_ {
+  return { view: { id: '1' } };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetViewRecord, UserId } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain('type InternalView_ = AssetViewRecord;');
+    expect(writtenContent).toContain('type InternalBox_ = {');
+    expect(writtenContent).toContain(
+      'export interface ExtendedView extends AssetViewRecord {',
+    );
+  });
+
+  it('node_modulesの直接型エイリアス・プリミティブ型エイリアスを関数およびsrcDir内interfaceから正しくimportすること', async () => {
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: { types: [] },
+    });
+    const pkgPath = '/node_modules/ext-alias-pkg/package.json';
+    const pkgContent = JSON.stringify({
+      name: 'ext-alias-pkg',
+      exports: { '.': './index.js' },
+    });
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return np === pkgPath;
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np === pkgPath) {
+        return pkgContent;
+      }
+      return JSON.stringify({ name: 'mock' });
+    });
+
+    project.createSourceFile(
+      '/node_modules/ext-alias-pkg/index.d.ts',
+      `export interface ExtBase { x: number; }
+export type ExtAlias = ExtBase;
+export type ExtPrimitive = string;`,
+    );
+    project.createSourceFile(
+      '/src/use-ext-alias.ts',
+      `import type { ExtAlias, ExtPrimitive } from 'ext-alias-pkg';
+
+export interface LocalDto {
+  code: ExtPrimitive;
+}
+
+export function processExt(item: ExtAlias): LocalDto {
+  return { code: String(item.x) };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ExtAlias, ExtPrimitive } from 'ext-alias-pkg';",
+    );
+    expect(writtenContent).toContain('processExt(item: ExtAlias): LocalDto;');
+  });
+
+  it('値と型が同名マージされた外部宣言（export const X + export type X）を正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/status.ts',
+      `export const AssetStatus = {
+  ACTIVE: 'active',
+  ARCHIVED: 'archived',
+} as const;
+export type AssetStatus = (typeof AssetStatus)[keyof typeof AssetStatus];`,
+    );
+    project.createSourceFile(
+      '/src/status-api.ts',
+      `import type { AssetStatus } from '../shared/status';
+
+export function filterByStatus(status: AssetStatus): AssetStatus {
+  return status;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetStatus } from '../shared/status';",
+    );
+    expect(writtenContent).toContain(
+      'filterByStatus(status: AssetStatus): AssetStatus;',
+    );
+  });
+
+  it('別名インポート・リネーム再エクスポート・同名バレル再エクスポート・default/namespaceインポートを重複なく処理すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }
+export type AssetViewRecord = AssetRecord;
+export type ApiResult<T> = { ok: true; data: T };
+export namespace NestedNS {
+  export type InnerView = AssetRecord;
+}`,
+    );
+    project.createSourceFile(
+      '/shared/barrel.ts',
+      `export type { ApiResult, AssetViewRecord, AssetRecord as RenamedRecord } from './schema';`,
+    );
+    project.createSourceFile(
+      '/shared/default-asset.ts',
+      `import type { AssetRecord } from './schema';
+type DefaultAsset = AssetRecord;
+export default DefaultAsset;`,
+    );
+    project.createSourceFile(
+      '/src/reexport.ts',
+      `export type { AssetRecord as InternalRenamed } from '../shared/schema';`,
+    );
+    project.createSourceFile(
+      '/src/special-imports.ts',
+      `import type { AssetViewRecord as LocalView, NestedNS } from '../shared/schema';
+import type * as SchemaNS from '../shared/schema';
+import type { ApiResult, AssetViewRecord, RenamedRecord } from '../shared/barrel';
+import type DefaultAsset from '../shared/default-asset';
+import type { InternalRenamed } from './reexport';
+
+export function useSpecial(
+  a: LocalView,
+  b: RenamedRecord,
+  c: DefaultAsset,
+  d: SchemaNS.AssetViewRecord,
+  e: NestedNS.InnerView,
+  f: InternalRenamed,
+): ApiResult<AssetViewRecord[]> {
+  return { ok: true, data: [a] };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { RenamedRecord } from '../shared/barrel';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as DefaultAsset } from '../shared/default-asset';",
+    );
+    expect(writtenContent).toContain(
+      "import type * as SchemaNS from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      "import type { ApiResult, AssetRecord as InternalRenamed, AssetViewRecord, AssetViewRecord as LocalView, NestedNS } from '../shared/schema';",
+    );
+    // ApiResult / AssetViewRecord が重複インポートされないこと
+    expect(writtenContent.match(/\bApiResult\b/g)?.length).toBe(2);
+  });
+
+  it('推論戻り値（型注釈省略）やPick展開時にもimport typeとシグネチャが整合すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; name: string; }
+export type AssetViewRecord = AssetRecord;`,
+    );
+    project.createSourceFile(
+      '/src/inferred-and-pick.ts',
+      `import type { AssetViewRecord } from '../shared/schema';
+
+export function getInferredAsset() {
+  const record: AssetViewRecord = { id: '1', name: 'item' };
+  return record;
+}
+
+export function getPickedAsset(): Pick<AssetViewRecord, 'id'> {
+  return { id: '1' };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    // 推論戻り値は AssetRecord に解決されるため AssetRecord を import し、
+    // Pick 展開で消えた AssetViewRecord は未使用 import として除外されること
+    expect(writtenContent).toContain(
+      "import type { AssetRecord } from '../shared/schema';",
+    );
+    expect(writtenContent).not.toContain('AssetViewRecord');
+    expect(writtenContent).toContain('getInferredAsset(): AssetRecord;');
+    expect(writtenContent).toContain('getPickedAsset(): { id: string };');
+  });
+
+  it('別名インポートされた外部型を推論戻り値・推論引数で返す場合にもimport typeが補完されること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }`,
+    );
+    project.createSourceFile(
+      '/src/inferred-aliased.ts',
+      `import type { AssetRecord as LocalAsset } from '../shared/schema';
+
+export function getAliasedInferred(x = ({ id: '1' } as LocalAsset)) {
+  const item: LocalAsset = x;
+  return item;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { AssetRecord as LocalAsset } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain(
+      'getAliasedInferred(x: LocalAsset): LocalAsset;',
+    );
+  });
+
+  it('srcDirと前方一致する別ディレクトリ（例: src-shared）を外部ファイルとして正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src-shared/schema.ts',
+      `export interface SharedBase { id: string; }
+export type SharedAlias = SharedBase;`,
+    );
+    project.createSourceFile(
+      '/src/api.ts',
+      `import type { SharedAlias } from '../src-shared/schema';
+
+export function getShared(): SharedAlias {
+  return { id: '1' };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { SharedAlias } from '../src-shared/schema';",
+    );
+    expect(writtenContent).not.toContain('export type SharedAlias');
+    expect(writtenContent).toContain('getShared(): SharedAlias;');
+  });
+
+  it('interface経由で参照されるunique symbol付きBrand型エイリアスの__brand宣言を欠落させないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/token.ts',
+      `declare const __brand: unique symbol;
+export type Token = { [__brand]: true };
+export interface Holder { token: Token; }
+export function echo(x: Holder): Holder { return x; }`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain('declare const __brand: unique symbol;');
+    expect(writtenContent).toContain(
+      'export type Token = { [__brand]: true };',
+    );
+    expect(writtenContent).toContain(
+      'export interface Holder { token: Token; }',
+    );
+    expect(writtenContent).toContain('echo(x: Holder): Holder;');
+  });
+
+  it('推論戻り値のプロパティ名と同名の別名インポートを未使用importとして誤出力しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface AssetRecord { id: string; }`,
+    );
+    project.createSourceFile(
+      '/src/label.ts',
+      `import type { AssetRecord as LocalAsset } from '../shared/schema';
+
+export function getLabel() {
+  const item: LocalAsset = { id: 'a' };
+  return { LocalAsset: item.id };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).not.toContain('import type {');
+    expect(writtenContent).toContain('getLabel(): { LocalAsset: string; };');
+  });
+
+  it('異なる外部モジュールから同名の型を取り込む場合は黙殺せず両方出力し警告すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/external/a.ts',
+      'export interface Payload { a: string; }',
+    );
+    project.createSourceFile(
+      '/external/b.ts',
+      'export interface Payload { b: number; }',
+    );
+    project.createSourceFile(
+      '/src/apiA.ts',
+      `import type { Payload } from '../external/a';
+export function fA(p: Payload): void {}`,
+    );
+    project.createSourceFile(
+      '/src/apiB.ts',
+      `import type { Payload } from '../external/b';
+export function fB(p: Payload): void {}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    const { consola } = await import('consola');
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Payload } from '../external/a';",
+    );
+    expect(writtenContent).toContain(
+      "import type { Payload } from '../external/b';",
+    );
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining("Duplicate external type import 'Payload'"),
+    );
+  });
+
+  it('計算プロパティ（unique symbol）で参照される外部importを別名・リネームなし双方で保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/brand.ts',
+      `export declare const brand: unique symbol;
+export declare const aliasedBrand: unique symbol;
+export declare const explicitBrand: unique symbol;`,
+    );
+    project.createSourceFile(
+      '/src/computed-prop.ts',
+      `import { brand, aliasedBrand as AliasedBrand, explicitBrand as ExplicitBrand } from '../shared/brand';
+
+export function getInferredBrand() {
+  return { [brand]: true as const };
+}
+
+export function getInferredAliasedBrand() {
+  return { [AliasedBrand]: true as const };
+}
+
+export function getExplicitBrand(): { [ExplicitBrand]: true } {
+  return { [ExplicitBrand]: true };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { aliasedBrand as AliasedBrand, brand, explicitBrand as ExplicitBrand } from '../shared/brand';",
+    );
+    expect(writtenContent).toContain('getInferredBrand(): { [brand]: true; };');
+    expect(writtenContent).toContain(
+      'getInferredAliasedBrand(): { [AliasedBrand]: true; };',
+    );
+    expect(writtenContent).toContain(
+      'getExplicitBrand(): { [ExplicitBrand]: true };',
+    );
+  });
+
+  it('異なるバレル経由で同一の型を指す同じ別名importを1つに統合し警告を出さないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/model.ts',
+      'export interface Model { id: string; }',
+    );
+    project.createSourceFile(
+      '/shared/a.ts',
+      "export type { Model } from './model';",
+    );
+    project.createSourceFile(
+      '/shared/b.ts',
+      "export type { Model } from './model';",
+    );
+    project.createSourceFile(
+      '/src/apiA.ts',
+      `import type { Model as LocalModel } from '../shared/a';
+export function fA(m: LocalModel): void {}`,
+    );
+    project.createSourceFile(
+      '/src/apiB.ts',
+      `import type { Model as LocalModel } from '../shared/b';
+export function fB(m: LocalModel): void {}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    const { consola } = await import('consola');
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Model as LocalModel } from '../shared/a';",
+    );
+    expect(writtenContent).not.toContain(
+      "import type { Model as LocalModel } from '../shared/b';",
+    );
+    expect(consola.warn).not.toHaveBeenCalled();
+  });
+
+  it('推論型テキストの照合で関数の型パラメータ名にシャドウされた別名importを誤出力しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      'export interface Foo { id: string; }',
+    );
+    project.createSourceFile(
+      '/src/shadowed-type-param.ts',
+      `import type { Foo as T } from '../shared/schema';
+declare const y: unknown;
+export function g<T>(x = y as T) {
+  return x;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).not.toContain('import type {');
+    expect(writtenContent).toContain('g<T>(x: T): T;');
+  });
+
+  it('typeof参照される外部値（const・関数・別名・default・namespace）をimport typeに含め、組み込み値や同関数引数は除外すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/config.ts',
+      `export const extObj = { a: 1, nested: { b: 'ok' } } as const;
+export function extFn(x: string): number { return x.length; }
+const defaultCfg = { enabled: true } as const;
+export default defaultCfg;`,
+    );
+    project.createSourceFile(
+      '/src/use-typeof.ts',
+      `import defaultCfg, { extObj, extFn, extObj as MyExtObj } from '../shared/config';
+import * as CfgNS from '../shared/config';
+
+export function useExternalValues(
+  a: typeof extObj,
+  b: typeof extObj.nested,
+  c: typeof MyExtObj,
+  d: typeof defaultCfg,
+  e: typeof CfgNS.extObj,
+  localArg: number,
+  sameArg: typeof localArg,
+  mathRef: typeof Math,
+): typeof extFn {
+  return extFn;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type * as CfgNS from '../shared/config';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as defaultCfg, extFn, extObj, extObj as MyExtObj } from '../shared/config';",
+    );
+    expect(writtenContent).not.toContain('import type { Math }');
+    expect(writtenContent).not.toContain('import type { localArg }');
+    expect(writtenContent).toContain('a: typeof extObj');
+    expect(writtenContent).toContain('b: typeof extObj.nested');
+    expect(writtenContent).toContain('): typeof extFn;');
+  });
+
+  it('型パラメータと同名でも推論型のtypeof・計算プロパティ・名前空間修飾が参照する外部importを保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/values.ts',
+      `export function value(n: number): string { return String(n); }
+export default function defaultFn(n: number): string { return String(n); }
+export interface Item { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/ns.ts',
+      `export interface Item { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/brand.ts',
+      `export declare const brand: unique symbol;`,
+    );
+    project.createSourceFile(
+      '/src/shadowed-value-ref.ts',
+      `import { value as T } from '../shared/values';
+import U from '../shared/values';
+import * as V from '../shared/values';
+import { brand as B } from '../shared/brand';
+import type * as N from '../shared/ns';
+
+export function retAliased<T>(x: T) {
+  return { x, fn: T };
+}
+
+export function paramAliased<T>(x: T, cb = T) {
+  return { x, cb };
+}
+
+export function retDefault<U>(x: U) {
+  return { x, fn: U };
+}
+
+export function retNamespace<V>(x: V) {
+  return { x, ns: V };
+}
+
+export function retComputed<B>(x: B) {
+  return { [B]: x };
+}
+
+export function retQualifiedNs<N>(x: N) {
+  const item: N.Item = { id: '1' };
+  return { x, item };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { brand as B } from '../shared/brand';",
+    );
+    expect(writtenContent).toContain("import type * as N from '../shared/ns';");
+    expect(writtenContent).toContain(
+      "import type * as V from '../shared/values';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as U, value as T } from '../shared/values';",
+    );
+    expect(writtenContent).toContain(
+      'retAliased<T>(x: T): { x: T; fn: typeof T; };',
+    );
+    expect(writtenContent).toContain(
+      'paramAliased<T>(x: T, cb: typeof T): { x: T; cb: typeof T; };',
+    );
+    expect(writtenContent).toContain(
+      'retDefault<U>(x: U): { x: U; fn: typeof U; };',
+    );
+    expect(writtenContent).toContain(
+      'retNamespace<V>(x: V): { x: V; ns: typeof V; };',
+    );
+    expect(writtenContent).toContain('retComputed<B>(x: B): { [B]: B; };');
+    expect(writtenContent).toContain(
+      'retQualifiedNs<N>(x: N): { x: N; item: N.Item; };',
+    );
+  });
+
+  it('通常名の外部関数を推論戻り値・推論引数・内部/外部バレル経由・型パラメータ同名でtypeof参照する場合もimportを生成すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `export function directFn(x: string): number { return x.length; }
+export function viaInternalFn(x: string): number { return x.length; }
+export function viaExtBarrelFn(x: string): number { return x.length; }
+export function T(x: string): number { return x.length; }`,
+    );
+    project.createSourceFile(
+      '/shared/barrel.ts',
+      `export { viaExtBarrelFn } from './ext';`,
+    );
+    project.createSourceFile(
+      '/src/reexport.ts',
+      `export { viaInternalFn } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      '/src/inferred-unrenamed.ts',
+      `import { directFn, T } from '../shared/ext';
+import { viaExtBarrelFn } from '../shared/barrel';
+import { viaInternalFn } from './reexport';
+
+export function getDirectFn() {
+  return directFn;
+}
+
+export function useDirectFn(cb = directFn) {
+  return cb('ok');
+}
+
+export function getViaInternal() {
+  return viaInternalFn;
+}
+
+export function getViaExtBarrel() {
+  return viaExtBarrelFn;
+}
+
+export function withShadowedUnrenamed<T>(x: T) {
+  return { x, fn: T };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { T, directFn, viaExtBarrelFn, viaInternalFn } from '../shared/ext';",
+    );
+    expect(writtenContent).toContain('getDirectFn(): typeof directFn;');
+    expect(writtenContent).toContain(
+      'useDirectFn(cb: typeof directFn): number;',
+    );
+    expect(writtenContent).toContain('getViaInternal(): typeof viaInternalFn;');
+    expect(writtenContent).toContain(
+      'getViaExtBarrel(): typeof viaExtBarrelFn;',
+    );
+    expect(writtenContent).toContain(
+      'withShadowedUnrenamed<T>(x: T): { x: T; fn: typeof T; };',
+    );
+  });
+
+  it('srcDir外のグローバル宣言ファイルおよびモジュール内declare globalの型・値をimport対象から除外し、通常exportは保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/ambient/globals.d.ts',
+      `declare const APP_REV: number;
+declare const GLOBAL_BRAND: unique symbol;
+interface GlobalConfig { env: string; }`,
+    );
+    project.createSourceFile(
+      '/ambient/augment.d.ts',
+      `export {};
+declare global {
+  const AUG_REV: number;
+  interface AugConfig { enabled: boolean; }
+  namespace AugNS {
+    const VERSION: string;
+    interface Info { name: string; }
+  }
+}`,
+    );
+    project.createSourceFile(
+      '/shared/mixed.ts',
+      `export interface ExportedDto { id: string; }
+export function exportedHelper(v: string): number { return v.length; }
+declare global {
+  const MIXED_GLOBAL: number;
+  interface MixedGlobalType { flag: boolean; }
+}`,
+    );
+    project.createSourceFile(
+      '/src/use-globals.ts',
+      `import { exportedHelper, type ExportedDto } from '../shared/mixed';
+
+export function useGlobals(
+  cfg: GlobalConfig,
+  aug: AugConfig,
+  info: AugNS.Info,
+  dto: ExportedDto,
+  mixed: MixedGlobalType,
+): {
+  rev: typeof APP_REV;
+  augRev: typeof AUG_REV;
+  nsVer: typeof AugNS.VERSION;
+  brand: { [GLOBAL_BRAND]: true };
+  mixedRev: typeof MIXED_GLOBAL;
+  helper: typeof exportedHelper;
+} {
+  void cfg;
+  void aug;
+  void info;
+  void dto;
+  void mixed;
+  return {
+    rev: APP_REV,
+    augRev: AUG_REV,
+    nsVer: AugNS.VERSION,
+    brand: { [GLOBAL_BRAND]: true },
+    mixedRev: MIXED_GLOBAL,
+    helper: exportedHelper,
+  };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ExportedDto, exportedHelper } from '../shared/mixed';",
+    );
+    expect(writtenContent).not.toContain('../ambient/globals');
+    expect(writtenContent).not.toContain('../ambient/augment');
+    expect(writtenContent).not.toMatch(/import type[^;]*MIXED_GLOBAL/);
+    expect(writtenContent).not.toMatch(/import type[^;]*MixedGlobalType/);
+    expect(writtenContent).toContain('rev: typeof APP_REV;');
+    expect(writtenContent).toContain('augRev: typeof AUG_REV;');
+    expect(writtenContent).toContain('nsVer: typeof AugNS.VERSION;');
+  });
+
+  it('quiet: true（CLI watch / Vite相当）でも異なる外部モジュール間の同名型衝突警告を出力すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/external/a.ts',
+      'export interface QuietCollision { a: string; }',
+    );
+    project.createSourceFile(
+      '/external/b.ts',
+      'export interface QuietCollision { b: number; }',
+    );
+    project.createSourceFile(
+      '/src/qa.ts',
+      `import type { QuietCollision } from '../external/a';
+export function qA(p: QuietCollision): void { void p; }`,
+    );
+    project.createSourceFile(
+      '/src/qb.ts',
+      `import type { QuietCollision } from '../external/b';
+export function qB(p: QuietCollision): void { void p; }`,
+    );
+
+    const { consola } = await import('consola');
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    expect(consola.info).not.toHaveBeenCalled();
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "Duplicate external type import 'QuietCollision'",
+      ),
+    );
+  });
+
+  it('内部バレル経由で外部モジュールの別名export（export { Priv as Pub } / export default）を取り込む場合、非公開宣言名ではなく公開export名をimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `interface Priv { id: string; }
+function privFn(s: string): number { return s.length; }
+function defFn(n: number): string { return String(n); }
+export type { Priv as Pub };
+export { privFn as pubFn };
+export default defFn;`,
+    );
+    project.createSourceFile(
+      '/src/barrel.ts',
+      `export type { Pub } from '../shared/ext';
+export { pubFn, default as myDef } from '../shared/ext';`,
+    );
+    project.createSourceFile(
+      '/src/use-internal-barrel.ts',
+      `import type { Pub, Pub as L } from './barrel';
+import { myDef, pubFn } from './barrel';
+
+export function annotatedAlias(x: L): L {
+  return x;
+}
+
+export function annotatedUnaliased(x: Pub): Pub {
+  return x;
+}
+
+export function inferredAlias() {
+  const x: L = { id: '1' };
+  return x;
+}
+
+export function inferredValues() {
+  return { pubFn, myDef };
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Pub, Pub as L, default as myDef, pubFn } from '../shared/ext';",
+    );
+    expect(writtenContent).not.toContain('Priv');
+    expect(writtenContent).not.toContain('privFn');
+    expect(writtenContent).not.toContain('defFn');
+  });
+
+  it('推論された関数型・条件型inferの内側で束縛される型パラメータと同名の外部importを誤出力せず、制約・外側参照・内側typeofは保持すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/ext.ts',
+      `export interface Item { id: string; }
+export interface ConstraintItem { tag: string; }
+export interface U { name: string; }
+export interface V { count: number; }
+export function fn(s: string): number { return s.length; }`,
+    );
+    project.createSourceFile(
+      '/src/inner-scope.ts',
+      `import {
+  fn as ShadowedFn,
+  type ConstraintItem,
+  type Item,
+  type U,
+  type V,
+} from '../shared/ext';
+
+export function innerShadowOnly() {
+  const sample: Item = { id: 'x' };
+  void sample;
+  return <Item>(x: Item) => x;
+}
+
+export function innerConstraintOuter() {
+  return <T extends ConstraintItem>(x: T) => x;
+}
+
+export function innerShadowWithTypeof() {
+  return <ShadowedFn>(x: ShadowedFn) => ({ x, fn: ShadowedFn });
+}
+
+export function innerInferOnly() {
+  const sample: U = { name: 'a' };
+  void sample;
+  return {} as <T>(v: T) => T extends Array<infer U> ? U : never;
+}
+
+export function innerInferWithOuterFalse() {
+  return {} as <T>(v: T) => T extends Array<infer V> ? V : V;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { ConstraintItem, V, fn as ShadowedFn } from '../shared/ext';",
+    );
+    expect(writtenContent).not.toMatch(/import type[^;]*\bItem\b/);
+    expect(writtenContent).not.toMatch(/import type[^;]*\bU\b/);
+  });
+
+  it('内部バレル経由のdefault再公開（export { default } / export type { default }）を型注釈・推論戻り値・関数typeofで正しくimportすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/default-type.ts',
+      `interface DefaultModel { id: string; }
+export default DefaultModel;`,
+    );
+    project.createSourceFile(
+      '/shared/default-fn.ts',
+      `export default function defaultFn(s: string): number { return s.length; }`,
+    );
+    project.createSourceFile(
+      '/src/barrel-default.ts',
+      `export type { default } from '../shared/default-type';`,
+    );
+    project.createSourceFile(
+      '/src/barrel-default-fn.ts',
+      `export { default } from '../shared/default-fn';`,
+    );
+    project.createSourceFile(
+      '/src/use-barrel-default.ts',
+      `import type X from './barrel-default';
+import defFnAlias from './barrel-default-fn';
+
+export function useAnnotatedDefault(x: X): X {
+  return x;
+}
+
+export function useInferredDefault() {
+  const value: X = { id: '1' };
+  return value;
+}
+
+export function useInferredDefaultFn() {
+  return defFnAlias;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as X } from '../shared/default-type';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as defFnAlias } from '../shared/default-fn';",
+    );
+    expect(writtenContent).toContain('useAnnotatedDefault(x: X): X;');
+    expect(writtenContent).toContain('useInferredDefault(): X;');
+    expect(writtenContent).toContain(
+      'useInferredDefaultFn(): typeof defFnAlias;',
+    );
+  });
+
+  it('文字列リテラルexport名は通常識別子名と共存する場合に識別子名を優先し、非識別子名のみ・直接importでも引用符付きで出力すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/with-ident.ts',
+      `export type { Model as "foo-bar" };
+export interface Model { id: string; }`,
+    );
+    project.createSourceFile(
+      '/shared/str-only.ts',
+      `interface Priv { code: number; }
+export type { Priv as "baz-qux" };`,
+    );
+    project.createSourceFile(
+      '/shared/direct-str.ts',
+      `interface DirectPriv { ok: boolean; }
+export type { DirectPriv as "a as \\"b\\"" };`,
+    );
+    project.createSourceFile(
+      '/src/barrel-str.ts',
+      `export type { Model as PublicModel } from '../shared/with-ident';
+export type { "baz-qux" as PublicStrOnly } from '../shared/str-only';`,
+    );
+    project.createSourceFile(
+      '/src/use-str-exports.ts',
+      `import type { PublicModel as LocalModel, PublicStrOnly as LocalStrOnly } from './barrel-str';
+import type { "a as \\"b\\"" as LocalDirect } from '../shared/direct-str';
+
+export function usePreferIdent(x: LocalModel): LocalModel {
+  return x;
+}
+
+export function useStrOnly(x: LocalStrOnly): LocalStrOnly {
+  return x;
+}
+
+export function useDirectInferred() {
+  const value: LocalDirect = { ok: true };
+  return value;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { Model as LocalModel } from '../shared/with-ident';",
+    );
+    expect(writtenContent).toContain(
+      `import type { "baz-qux" as LocalStrOnly } from '../shared/str-only';`,
+    );
+    expect(writtenContent).toContain(
+      `import type { "a as \\"b\\"" as LocalDirect } from '../shared/direct-str';`,
+    );
+    expect(writtenContent).not.toContain('foo-bar');
+  });
+
+  it('既定exportのみ・別名exportのみの外部型やnode_modules型で、ローカル名が宣言名と同名でも正しい公開export名をimportすること', async () => {
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: { types: [] },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/def-pkg/package.json',
+        JSON.stringify({ name: 'def-pkg', types: './index.d.ts' }),
+      ],
+      [
+        '/node_modules/ren-pkg/package.json',
+        JSON.stringify({ name: 'ren-pkg', types: './index.d.ts' }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    project.createSourceFile(
+      '/shared/default-only.ts',
+      `type Foo = { id: string };
+export default Foo;`,
+    );
+    project.createSourceFile(
+      '/shared/renamed-only.ts',
+      `interface Bar { id: string; }
+export type { Bar as Pub };`,
+    );
+    project.createSourceFile(
+      '/node_modules/def-pkg/index.d.ts',
+      `declare class PkgFoo { id: string; }
+export default PkgFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/ren-pkg/index.d.ts',
+      `interface InternalBar { id: string; }
+export type { InternalBar as PublicBar };`,
+    );
+    project.createSourceFile(
+      '/src/use-decl-name-collision.ts',
+      `import type Foo from '../shared/default-only';
+import type { Pub as Bar } from '../shared/renamed-only';
+import PkgFoo from 'def-pkg';
+import type { PublicBar as InternalBar } from 'ren-pkg';
+
+export function useAll(
+  a: Foo,
+  b: Bar,
+  c: PkgFoo,
+  d: InternalBar,
+): [Foo, Bar, PkgFoo, InternalBar] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as PkgFoo } from 'def-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { PublicBar as InternalBar } from 'ren-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as Foo } from '../shared/default-only';",
+    );
+    expect(writtenContent).toContain(
+      "import type { Pub as Bar } from '../shared/renamed-only';",
+    );
+  });
+
+  it('node_modulesパッケージ入口（index.d.ts / exports）が別ファイルのdefaultや名前付きexportを再公開する場合、入口ファイルの公開export名を解決すること', async () => {
+    const { ModuleResolutionKind } = await import('ts-morph');
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        moduleResolution: ModuleResolutionKind.Node16,
+        types: [],
+      },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/reexport-named-pkg/package.json',
+        JSON.stringify({ name: 'reexport-named-pkg', types: './index.d.ts' }),
+      ],
+      [
+        '/node_modules/reexport-default-pkg/package.json',
+        JSON.stringify({
+          name: 'reexport-default-pkg',
+          types: './index.d.ts',
+        }),
+      ],
+      [
+        '/node_modules/entry-default-pkg/package.json',
+        JSON.stringify({
+          name: 'entry-default-pkg',
+          types: './index.d.ts',
+        }),
+      ],
+      [
+        '/node_modules/subpath-reexport-pkg/package.json',
+        JSON.stringify({
+          name: 'subpath-reexport-pkg',
+          exports: {
+            './sub': { types: './dist/sub.d.ts' },
+          },
+        }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    for (const [pkgJsonPath, content] of pkgContents) {
+      project.createSourceFile(pkgJsonPath, content);
+    }
+
+    project.createSourceFile(
+      '/node_modules/reexport-named-pkg/impl.d.ts',
+      `declare class NamedFoo { id: string; }\nexport default NamedFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/reexport-named-pkg/index.d.ts',
+      `export { default as NamedFoo } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/reexport-default-pkg/impl.d.ts',
+      `export interface AsDefaultFoo { id: string; }`,
+    );
+    project.createSourceFile(
+      '/node_modules/reexport-default-pkg/index.d.ts',
+      `export { AsDefaultFoo as default } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/entry-default-pkg/index.d.ts',
+      `declare class EntryDefaultFoo { id: string; }\nexport default EntryDefaultFoo;`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/subpath-reexport-pkg/dist/impl.d.ts',
+      `declare class SubFoo { id: string; }\nexport default SubFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/subpath-reexport-pkg/dist/sub.d.ts',
+      `export { default as SubFoo } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/src/use-pkg-entries.ts',
+      `import type { NamedFoo } from 'reexport-named-pkg';
+import type AsDefaultFoo from 'reexport-default-pkg';
+import EntryDefaultFoo from 'entry-default-pkg';
+import type { SubFoo } from 'subpath-reexport-pkg/sub';
+
+export function useEntries(
+  a: NamedFoo,
+  b: AsDefaultFoo,
+  c: EntryDefaultFoo,
+  d: SubFoo,
+): [NamedFoo, AsDefaultFoo, EntryDefaultFoo, SubFoo] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { NamedFoo } from 'reexport-named-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as AsDefaultFoo } from 'reexport-default-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as EntryDefaultFoo } from 'entry-default-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { SubFoo } from 'subpath-reexport-pkg/sub';",
+    );
+  });
+
+  it('node_modulesパッケージのexportsが.js/.mjs/.cjsを指す場合、型宣言ファイル（.d.ts/.d.mts/.d.cts）を実装ファイルより先に探索し、無ければ実装へフォールバックすること', async () => {
+    const { ModuleResolutionKind } = await import('ts-morph');
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        moduleResolution: ModuleResolutionKind.Node16,
+        allowJs: true,
+        noEmit: true,
+        types: [],
+      },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/dual-js-pkg/package.json',
+        JSON.stringify({ name: 'dual-js-pkg', exports: { '.': './index.js' } }),
+      ],
+      [
+        '/node_modules/dual-mjs-pkg/package.json',
+        JSON.stringify({
+          name: 'dual-mjs-pkg',
+          exports: { '.': './index.mjs' },
+        }),
+      ],
+      [
+        '/node_modules/dual-cjs-pkg/package.json',
+        JSON.stringify({
+          name: 'dual-cjs-pkg',
+          exports: { '.': './index.cjs' },
+        }),
+      ],
+      [
+        '/node_modules/js-only-pkg/package.json',
+        JSON.stringify({ name: 'js-only-pkg', exports: { '.': './index.js' } }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    for (const [pkgJsonPath, content] of pkgContents) {
+      project.createSourceFile(pkgJsonPath, content);
+    }
+
+    project.createSourceFile(
+      '/node_modules/dual-js-pkg/index.d.ts',
+      `declare class JsFoo { id: string }\nexport default JsFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-js-pkg/index.js',
+      `export default class JsFoo { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/dual-mjs-pkg/index.d.mts',
+      `declare class MjsBar { id: string }\nexport default MjsBar;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-mjs-pkg/index.mjs',
+      `export default class MjsBar { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/dual-cjs-pkg/index.d.cts',
+      `declare class CjsBaz { id: string }\nexport default CjsBaz;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-cjs-pkg/index.cjs',
+      `module.exports = class CjsBaz { id = 'x' };`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/js-only-pkg/index.js',
+      `export default class JsOnlyQux { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/src/use-dual-entries.ts',
+      `import JsFoo from 'dual-js-pkg';
+import MjsBar from 'dual-mjs-pkg';
+import CjsBaz from 'dual-cjs-pkg';
+import JsOnlyQux from 'js-only-pkg';
+
+export function useDual(
+  a: JsFoo,
+  b: MjsBar,
+  c: CjsBaz,
+  d: JsOnlyQux,
+): [JsFoo, MjsBar, CjsBaz, JsOnlyQux] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as JsFoo } from 'dual-js-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as MjsBar } from 'dual-mjs-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as CjsBaz } from 'dual-cjs-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as JsOnlyQux } from 'js-only-pkg';",
     );
   });
 });

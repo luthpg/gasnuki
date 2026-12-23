@@ -31,7 +31,7 @@ description: Pre-release checklist and OIDC provenance release procedure for pub
 
 ## 2. タグ公開手順（`.github/workflows/publish.yml`）
 
-1. リリース PR が `main` にマージされ、`.github/workflows/ci.yml` がグリーンであることを確認する。
+1. リリース PR が**人間のレビュー・承認（または手動マージ）を経て** `main` にマージされ、`.github/workflows/ci.yml` がグリーンであることを確認する（AI による PR の独断マージ禁止）。
 2. 最新 `origin/main` に対して `v<version>`（例: `v0.5.9`）タグを作成・プッシュする。
 3. `.github/workflows/publish.yml` が Node `22.x` 上でビルド・検証を行い、`npm publish --provenance --access public` で公開されることを確認する。
 4. npmjs ページ上でバージョン・Provenance バッジ・Files タブに不要ファイルがないことを確認する。

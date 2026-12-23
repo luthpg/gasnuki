@@ -6,7 +6,7 @@
 
 | ドメイン | ファイル | 主なトピック |
 |---|---|---|
-| レビュー・ガードレール | [review-and-guardrails.md](./pitfalls/review-and-guardrails.md) | 外部レビュー盲従禁止、SSoT/KISS、`as unknown as` 禁止、非標準エイリアス禁止 |
+| レビュー・ガードレール | [review-and-guardrails.md](./pitfalls/review-and-guardrails.md) | PR 独断マージ禁止（HitL ゲート）、外部レビュー盲従禁止、SSoT/KISS、`as unknown as` 禁止、非標準エイリアス禁止 |
 | 梱包・型定義・バンドル | [packaging-and-types.md](./pitfalls/packaging-and-types.md) | `files` ホワイトリスト、`exports` の `.d.mts`/`.d.cts`、`sideEffects`、`ts-morph` バンドル計測、ゼロ依存分離 |
 | Public API・SemVer | [public-api-semver.md](./pitfalls/public-api-semver.md) | 暗黙の破壊的変更、デフォルト値変更、生成 `ServerScripts` 契約、エラー契約 |
 | テスト・ランタイム | [testing-and-runtime.md](./pitfalls/testing-and-runtime.md) | `clientside.json` 未生成、Windows symlink/CLI 起動、`globalThis.google` 復元、タイマー管理 |
@@ -16,6 +16,7 @@
 
 ## キーワード逆引き索引
 
+- `gh pr merge` / PR 独断マージ / HitL ゲート / 状態変更コマンド連結 → [review-and-guardrails.md](./pitfalls/review-and-guardrails.md)
 - `npm pack` / `.npmignore` / tarball 汚染 / `.agent/` / `.local/` → [packaging-and-types.md](./pitfalls/packaging-and-types.md)
 - `Bundlephobia` / `1.57 MB` / `ts-morph` / `sideEffects` / `hoistTransitiveImports` → [packaging-and-types.md](./pitfalls/packaging-and-types.md)
 - `exports` / `.d.mts` / `.d.cts` / `attw` / `peerDependenciesMeta` → [packaging-and-types.md](./pitfalls/packaging-and-types.md)
