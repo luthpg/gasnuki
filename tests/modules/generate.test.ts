@@ -2983,4 +2983,93 @@ export function useDirectInferred() {
     );
     expect(writtenContent).not.toContain('foo-bar');
   });
+
+  it('既定exportのみ・別名exportのみの外部型やnode_modules型で、ローカル名が宣言名と同名でも正しい公開export名をimportすること', async () => {
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: { types: [] },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/def-pkg/package.json',
+        JSON.stringify({ name: 'def-pkg', types: './index.d.ts' }),
+      ],
+      [
+        '/node_modules/ren-pkg/package.json',
+        JSON.stringify({ name: 'ren-pkg', types: './index.d.ts' }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    project.createSourceFile(
+      '/shared/default-only.ts',
+      `type Foo = { id: string };
+export default Foo;`,
+    );
+    project.createSourceFile(
+      '/shared/renamed-only.ts',
+      `interface Bar { id: string; }
+export type { Bar as Pub };`,
+    );
+    project.createSourceFile(
+      '/node_modules/def-pkg/index.d.ts',
+      `declare class PkgFoo { id: string; }
+export default PkgFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/ren-pkg/index.d.ts',
+      `interface InternalBar { id: string; }
+export type { InternalBar as PublicBar };`,
+    );
+    project.createSourceFile(
+      '/src/use-decl-name-collision.ts',
+      `import type Foo from '../shared/default-only';
+import type { Pub as Bar } from '../shared/renamed-only';
+import PkgFoo from 'def-pkg';
+import type { PublicBar as InternalBar } from 'ren-pkg';
+
+export function useAll(
+  a: Foo,
+  b: Bar,
+  c: PkgFoo,
+  d: InternalBar,
+): [Foo, Bar, PkgFoo, InternalBar] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as PkgFoo } from 'def-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { PublicBar as InternalBar } from 'ren-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as Foo } from '../shared/default-only';",
+    );
+    expect(writtenContent).toContain(
+      "import type { Pub as Bar } from '../shared/renamed-only';",
+    );
+  });
 });

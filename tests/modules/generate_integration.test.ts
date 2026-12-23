@@ -799,4 +799,88 @@ export function useDirectStrInferred() {
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('Default-only and renamed-only external/node_modules exports matching local declaration names compile cleanly under strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/shared/default-only.ts`,
+      `export default class Foo {
+  id = '1';
+}`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/default-type-only.ts`,
+      `type FooType = { id: string };
+export default FooType;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/shared/renamed-only.ts`,
+      `interface Bar { id: string; }
+export type { Bar as Pub };`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/def-pkg/index.d.ts`,
+      `declare class PkgFoo { id: string; }
+export default PkgFoo;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/ren-pkg/index.d.ts`,
+      `interface InternalBar { id: string; }
+export type { InternalBar as PublicBar };`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import Foo from '../shared/default-only';
+import type FooType from '../shared/default-type-only';
+import type { Pub as Bar } from '../shared/renamed-only';
+import PkgFoo from 'def-pkg';
+import type { PublicBar as InternalBar } from 'ren-pkg';
+
+export function useAll(
+  a: Foo,
+  b: FooType,
+  c: Bar,
+  d: PkgFoo,
+  e: InternalBar,
+): [Foo, FooType, Bar, PkgFoo, InternalBar] {
+  return [a, b, c, d, e];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });

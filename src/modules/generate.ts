@@ -1646,22 +1646,26 @@ export const generateAppsScriptTypes = async ({
       if (isInsideGlobalAugmentation(declaration)) {
         continue;
       }
-      if (sourceFilePath.includes('node_modules')) {
+      if (
+        sourceFilePath.includes('node_modules') &&
         // node_modulesの中身は、既に functionSignatureSymbols でチェックしたもののみ出力対象
-        if (!functionSignatureSymbols.has(symbol)) {
-          continue;
-        }
+        !functionSignatureSymbols.has(symbol)
+      ) {
+        continue;
+      }
 
-        const packageName = resolveExternalModulePath(sourceFile);
-        if (packageName) {
-          addNamedImport(packageName, symbolName, symbol);
-        }
-      } else {
-        // プロジェクト内の外部ファイル
-        const modulePath = resolveExternalModulePath(sourceFile);
-        if (modulePath) {
-          addNamedImport(modulePath, symbolName, symbol);
-        }
+      const modulePath = resolveExternalModulePath(sourceFile);
+      if (modulePath) {
+        const exportedName = resolveExportedNameInFile(
+          sourceFile,
+          symbol,
+          symbolName,
+        );
+        addNamedImport(
+          modulePath,
+          formatNamedImportSpecifier(exportedName, symbolName),
+          symbol,
+        );
       }
       continue;
     }
