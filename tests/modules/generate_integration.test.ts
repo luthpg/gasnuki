@@ -957,4 +957,123 @@ export function useEntries(
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('node_modules packages shipping both JS and .d.ts/.d.mts declarations prefer declaration files under allowJs + strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const { ModuleKind, ModuleResolutionKind } = await import('ts-morph');
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        module: ModuleKind.Node16,
+        moduleResolution: ModuleResolutionKind.Node16,
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        allowJs: true,
+        noEmit: true,
+        types: [],
+      },
+    });
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    const pkgContents = new Map<string, string>([
+      [
+        `${projectPath}/node_modules/dual-js-pkg/package.json`,
+        JSON.stringify({ name: 'dual-js-pkg', exports: { '.': './index.js' } }),
+      ],
+      [
+        `${projectPath}/node_modules/dual-mjs-pkg/package.json`,
+        JSON.stringify({
+          name: 'dual-mjs-pkg',
+          exports: { '.': './index.mjs' },
+        }),
+      ],
+      [
+        `${projectPath}/node_modules/js-only-pkg/package.json`,
+        JSON.stringify({ name: 'js-only-pkg', exports: { '.': './index.js' } }),
+      ],
+    ]);
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    for (const [pkgJsonPath, content] of pkgContents) {
+      project.getFileSystem().writeFileSync(pkgJsonPath, content);
+    }
+
+    project
+      .getFileSystem()
+      .writeFileSync(
+        `${projectPath}/package.json`,
+        JSON.stringify({ type: 'module' }),
+      );
+    project.createSourceFile(
+      `${projectPath}/node_modules/dual-js-pkg/index.d.ts`,
+      `declare class JsFoo { id: string }\nexport default JsFoo;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/dual-js-pkg/index.js`,
+      `export default class JsFoo { id = 'x' }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/dual-mjs-pkg/index.d.mts`,
+      `declare class MjsBar { id: string }\nexport default MjsBar;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/dual-mjs-pkg/index.mjs`,
+      `export default class MjsBar { id = 'x' }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/js-only-pkg/index.js`,
+      `export default class JsOnlyQux { id = 'x' }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import JsFoo from 'dual-js-pkg';
+import MjsBar from 'dual-mjs-pkg';
+import JsOnlyQux from 'js-only-pkg';
+
+export function useDual(
+  a: JsFoo,
+  b: MjsBar,
+  c: JsOnlyQux,
+): [JsFoo, MjsBar, JsOnlyQux] {
+  return [a, b, c];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });

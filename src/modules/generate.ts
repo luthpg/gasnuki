@@ -794,7 +794,7 @@ export const generateAppsScriptTypes = async ({
 
     const tryLoadEntryFile = (rel: string): SourceFile | undefined => {
       const absPath = resolveRelativeCandidate(rel);
-      const candidates = [absPath];
+      const candidates: string[] = [];
       if (absPath.endsWith('.js')) {
         candidates.push(absPath.replace(/\.js$/, '.d.ts'));
       } else if (absPath.endsWith('.mjs')) {
@@ -802,6 +802,7 @@ export const generateAppsScriptTypes = async ({
       } else if (absPath.endsWith('.cjs')) {
         candidates.push(absPath.replace(/\.cjs$/, '.d.cts'));
       }
+      candidates.push(absPath);
       for (const candidate of candidates) {
         const existing = project.getSourceFile(candidate);
         if (existing) {

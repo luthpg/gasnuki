@@ -3200,4 +3200,129 @@ export function useEntries(
       "import type { SubFoo } from 'subpath-reexport-pkg/sub';",
     );
   });
+
+  it('node_modulesパッケージのexportsが.js/.mjs/.cjsを指す場合、型宣言ファイル（.d.ts/.d.mts/.d.cts）を実装ファイルより先に探索し、無ければ実装へフォールバックすること', async () => {
+    const { ModuleResolutionKind } = await import('ts-morph');
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        moduleResolution: ModuleResolutionKind.Node16,
+        allowJs: true,
+        noEmit: true,
+        types: [],
+      },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/dual-js-pkg/package.json',
+        JSON.stringify({ name: 'dual-js-pkg', exports: { '.': './index.js' } }),
+      ],
+      [
+        '/node_modules/dual-mjs-pkg/package.json',
+        JSON.stringify({
+          name: 'dual-mjs-pkg',
+          exports: { '.': './index.mjs' },
+        }),
+      ],
+      [
+        '/node_modules/dual-cjs-pkg/package.json',
+        JSON.stringify({
+          name: 'dual-cjs-pkg',
+          exports: { '.': './index.cjs' },
+        }),
+      ],
+      [
+        '/node_modules/js-only-pkg/package.json',
+        JSON.stringify({ name: 'js-only-pkg', exports: { '.': './index.js' } }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    for (const [pkgJsonPath, content] of pkgContents) {
+      project.createSourceFile(pkgJsonPath, content);
+    }
+
+    project.createSourceFile(
+      '/node_modules/dual-js-pkg/index.d.ts',
+      `declare class JsFoo { id: string }\nexport default JsFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-js-pkg/index.js',
+      `export default class JsFoo { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/dual-mjs-pkg/index.d.mts',
+      `declare class MjsBar { id: string }\nexport default MjsBar;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-mjs-pkg/index.mjs',
+      `export default class MjsBar { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/dual-cjs-pkg/index.d.cts',
+      `declare class CjsBaz { id: string }\nexport default CjsBaz;`,
+    );
+    project.createSourceFile(
+      '/node_modules/dual-cjs-pkg/index.cjs',
+      `module.exports = class CjsBaz { id = 'x' };`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/js-only-pkg/index.js',
+      `export default class JsOnlyQux { id = 'x' }`,
+    );
+
+    project.createSourceFile(
+      '/src/use-dual-entries.ts',
+      `import JsFoo from 'dual-js-pkg';
+import MjsBar from 'dual-mjs-pkg';
+import CjsBaz from 'dual-cjs-pkg';
+import JsOnlyQux from 'js-only-pkg';
+
+export function useDual(
+  a: JsFoo,
+  b: MjsBar,
+  c: CjsBaz,
+  d: JsOnlyQux,
+): [JsFoo, MjsBar, CjsBaz, JsOnlyQux] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { default as JsFoo } from 'dual-js-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as MjsBar } from 'dual-mjs-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as CjsBaz } from 'dual-cjs-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as JsOnlyQux } from 'js-only-pkg';",
+    );
+  });
 });
