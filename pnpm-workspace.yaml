@@ -3,8 +3,11 @@ packages:
   - playground/react-with-vite-plugin
   - playground/vue3
 
-onlyBuiltDependencies:
-  - '@biomejs/biome'
-  - core-js
-  - esbuild
-  - fsevents
+allowBuilds:
+  '@biomejs/biome': true
+  core-js: true
+  esbuild: true
+  fsevents: true
+
+minimumReleaseAgeExclude:
+  - '@biomejs/*'

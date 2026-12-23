@@ -19,7 +19,7 @@
 - **参照**: `tests/promise.test.ts`, `tests/vite.test.ts`
 
 ### ビルド済み `dist/` のスモーク検証省略
-- **NG**: `src/` に対する Vitest 通過だけで `build.config.ts` や `package.json` `exports` の変更を完了とする。
+- **NG**: `src/` に対する Vitest 通過だけで `tsdown.config.ts` や `package.json` `exports` の変更を完了とする。
 - **OK**: `pnpm run build` 後に `dist/` の確認に加え、Node.js の自己参照パッケージ名（`@ciderjs/gasnuki/promise`, `@ciderjs/gasnuki/json`）経由での ESM/CJS 両読み込みと `pnpm run pack:check` を必ず実行する。
 - **理由**: Vitest は `src/` を直接解決するため、ビルド設定や `exports` パスの不整合を検知できないため。
-- **参照**: `.ai/testing.md`, `build.config.ts`
+- **参照**: `.ai/testing.md`, `tsdown.config.ts`

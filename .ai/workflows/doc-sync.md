@@ -16,7 +16,7 @@
 | 公開エントリ・CLI・設定実装（`src/index.ts`, `src/promise.ts`, `src/vite.ts`, `src/json.ts`, `src/cli.ts`, `src/modules/cli.ts`, `src/modules/config.ts`） | `README.md`, `README.ja.md`, `.ai/api-contract.md`, `.ai/invariants.md` | `RECOMMENDED`: `.docs/USAGE_GUIDE.md` |
 | パッケージ定義（`package.json`） | — | `RECOMMENDED`: `README.md`, `README.ja.md`, `.ai/api-contract.md`, `.ai/invariants.md` |
 | コア型生成（`src/modules/generate.ts`, `.bin/typedef/clientside.d.ts`, `.bin/generate.ts`） | — | `RECOMMENDED`: `.ai/architecture.md`, `.ai/api-contract.md` |
-| ビルド・型・リント・テスト設定（`build.config.ts`, `tsconfig.json`, `biome.json`, `vitest.config.ts`） | `.ai/invariants.md`, `.ai/pitfalls/packaging-and-types.md` | — |
+| ビルド・型・リント・テスト設定（`tsdown.config.ts`, `tsconfig.json`, `biome.json`, `vitest.config.ts`） | `.ai/invariants.md`, `.ai/pitfalls/packaging-and-types.md` | — |
 | テストコード（`tests/**`） | — | `CHECK_IF_SPEC_CHANGED`: `.ai/testing.md` |
 | CI / リリース（`.github/workflows/*.yml`） | `.ai/pitfalls/workflow-ci.md` | — |
 

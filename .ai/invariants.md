@@ -13,7 +13,7 @@
 
 - **`exports` の条件順序と型分離**:
   - 各サブパスは `import`（`types: .d.mts`, `default: .mjs`）と `require`（`types: .d.cts`, `default: .cjs`）を分離し、`types` を各条件オブジェクトの先頭に配置する。
-  - レガシー解決向けにトップレベル `main`（`.cjs`）, `module`（`.mjs`）, `types`（`.d.ts`）を維持する。
+  - レガシー解決向けにトップレベル `main`（`.cjs`）, `module`（`.mjs`）, `types`（`.d.mts`、および `tsdown` `onSuccess` での互換 `.d.ts` 出力）を維持し、`tsdown.config.ts` の `publint: true` でビルド時に検証する。
 - **`sideEffects` の正確性**:
   - `package.json` の `"sideEffects"` はトップレベル実行を行う CLI ファイル（`["./dist/cli.mjs", "./dist/cli.cjs"]`）のみ指定し、ライブラリサブパスの Tree-shaking を阻害しない。
 - **クライアント層のゼロ依存**:
@@ -37,6 +37,6 @@
 
 ## 5. CI/CD・リリース整合性
 
-- `.github/workflows/ci.yml` の `actions/checkout` は Doc-Sync 差分取得のため `fetch-depth: 0` を維持する。
-- CI / リリースワークフローの Node.js バージョンは `package.json` の `engines.node`（`>=22.12.0`）および依存パッケージ要件と整合させる。
-- `.github/workflows/publish.yml` は最小権限（`contents: read`, `id-token: write`）と `--provenance` 公開を維持する。
+- `.github/workflows/ci.yml` は Node.js 24.x / 26.x マトリクスで実行し、`actions/checkout` は Doc-Sync 差分取得のため `fetch-depth: 0` を維持する。
+- `.github/workflows/publish.yml` は Node.js 24.x・OIDC Trusted Publisher・最小権限（`contents: read`, `id-token: write`）・`npm publish --provenance --access public --ignore-scripts` を維持する。
+- GitHub Actions の外部アクション参照は `gh actions-lock`（`.github/workflows/actions.lock`）でコミット SHA にピン留めする。

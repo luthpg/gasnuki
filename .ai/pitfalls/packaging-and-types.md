@@ -10,13 +10,13 @@
 - **NG**: `"type": "module"` のないパッケージの `exports` で `"types": "./dist/index.d.ts"` を ESM/CJS 共通指定にする。
 - **OK**: `unbuild`（`declaration: 'compatible'`）が出力する `.d.mts` / `.d.cts` を使い、`"import": { "types": "./dist/xxx.d.mts", "default": "./dist/xxx.mjs" }` と `"require": { "types": "./dist/xxx.d.cts", "default": "./dist/xxx.cjs" }` を分離し、`types` を先頭に置く。
 - **理由**: `moduleResolution: "node16"` / `"nodenext"` の ESM 環境で `.d.ts` が CJS 型と誤認され、型解決エラーやデフォルトエクスポート不整合が起きるため。
-- **参照**: `package.json`, `build.config.ts`
+- **参照**: `package.json`, `tsdown.config.ts`
 
 ### Bundlephobia 等のサイズ計測値（約 7 MB / 1.6 MB Gzip）の誤解
 - **NG**: 計測ツールが `"."` を約 1.6 MB Gzip と表示しただけで「ビルド設定が `node_modules` を誤バンドルしている」と誤断する。
 - **OK**: まず `pnpm run pack:check`（tarball 約 30 KB）とクライアント向けサブパス（`./promise` 0.54 KB Gzip / `./json` 0.21 KB Gzip）を実測して切り分ける。大きな数値は Node.js 側 `"."` の `dependencies` である `ts-morph`（内部 `typescript.js` 約 8.9 MB raw）に起因する。
 - **理由**: ブラウザバンドルに影響しない Node.js 依存と、実際のクライアント出力サイズを混同しないため。
-- **参照**: `.ai/architecture.md`, `build.config.ts`
+- **参照**: `.ai/architecture.md`, `tsdown.config.ts`
 
 ### クライアント向けサブパス（`./promise`, `./json`）への Node 依存混入
 - **NG**: `src/promise.ts` や `src/json.ts` から `src/index.ts`・`src/modules/*`・`node:*`・`consola` 等を値 import する。
@@ -26,9 +26,9 @@
 
 ### `sideEffects` 未設定と Rollup の transitive import 巻き上げ
 - **NG**: `package.json` に `"sideEffects"` を設定せず、Rollup のデフォルトで `dist/index.mjs` 先頭に bare `import 'ts-morph'` を出力させる。
-- **OK**: `package.json` に `"sideEffects": ["./dist/cli.mjs", "./dist/cli.cjs"]` を指定し、`build.config.ts` に `rollup.output.hoistTransitiveImports: false` を設定する。
+- **OK**: `package.json` に `"sideEffects": ["./dist/cli.mjs", "./dist/cli.cjs"]` を指定し、`tsdown.config.ts` に `rollup.output.hoistTransitiveImports: false` を設定する。
 - **理由**: ライブラリサブパスの Tree-shaking を正しく有効化し、不要な副作用 import を防ぐため。
-- **参照**: `package.json`, `build.config.ts`
+- **参照**: `package.json`, `tsdown.config.ts`
 
 ### `peerDependencies` の `vite` を必須扱いにする
 - **NG**: `peerDependencies` に `vite` を置いたまま `peerDependenciesMeta` を書かない。

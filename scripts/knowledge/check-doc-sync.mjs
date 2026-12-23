@@ -49,6 +49,7 @@ const RULES = [
     name: 'Build / Type / Lint / Test Config',
     match: (file) =>
       file === 'build.config.ts' ||
+      file === 'tsdown.config.ts' ||
       file === 'tsconfig.json' ||
       file === 'biome.json' ||
       file === 'vitest.config.ts',

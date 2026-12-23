@@ -14,7 +14,7 @@
 |---|---|---|
 | 新機能・Public API 追加/変更 | `.ai/api-contract.md`, `.ai/architecture.md`, `.ai/invariants.md`, `.ai/pitfalls/public-api-semver.md` | 変更後は `.ai/workflows/doc-sync.md` |
 | 内部実装・リファクタリング | `.ai/architecture.md`, `.ai/patterns.md`, `.ai/invariants.md` | `src/modules/generate.ts` 等は対象箇所のみ |
-| ビルド・梱包・型定義・`exports` | `.ai/invariants.md`, `.ai/pitfalls/packaging-and-types.md` | `build.config.ts`, `package.json` |
+| ビルド・梱包・型定義・`exports` | `.ai/invariants.md`, `.ai/pitfalls/packaging-and-types.md` | `tsdown.config.ts`, `package.json` |
 | テスト・型テスト・互換性検証 | `.ai/testing.md`, `.ai/pitfalls/testing-and-runtime.md` | `vitest.config.ts` |
 | CI/CD・リリース・npm 公開 | `.ai/invariants.md`, `.ai/pitfalls/workflow-ci.md` | `.agents/skills/npm-release-workflow/SKILL.md` |
 | 外部レビュー指摘対応 | `.ai/invariants.md`, `.ai/pitfalls/review-and-guardrails.md` | 修正前に方針案を提示し合意を得る |

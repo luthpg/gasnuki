@@ -21,7 +21,7 @@
 
 ## ビルド出力構成（`unbuild`）
 
-- 設定ファイル: `build.config.ts`
+- 設定ファイル: `tsdown.config.ts`
 - 出力先: `dist/`（`clean: true`）
 - 出力形式:
   - ESM（`.mjs`）+ CJS（`.cjs`、Rollup `emitCJS: true`）
