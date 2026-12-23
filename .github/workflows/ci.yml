@@ -1,68 +1,74 @@
 name: CI
 
 on:
-  pull_request:
-    branches:
-      - main
   push:
     branches:
       - main
+  pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  verify:
-    name: Verify (Node.js 22.x)
+  ci:
+    name: CI (Node.js ${{ matrix.node-version }})
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        node-version: [24, 26]
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
         with:
           fetch-depth: 0
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 10.18.3
+        uses: pnpm/action-setup@v6.1.1
 
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+      - name: Setup Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v7.2.0
         with:
-          node-version: 22.x
-          cache: 'pnpm'
+          node-version: ${{ matrix.node-version }}
+          cache: pnpm
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Generate clientside typedef JSON
-        run: pnpm run generate
+      - name: Run CI checks
+        run: pnpm run ci
 
-      - name: Lint & Format check
-        run: pnpm run check:lint
-
-      - name: Typecheck
-        run: pnpm run typecheck
-
-      - name: Run tests
-        run: pnpm test
-
-      - name: Build package
-        run: pnpm run build
-
-      - name: Verify AI knowledge references
+      - name: Check knowledge references
+        if: matrix.node-version == 24
         run: pnpm run check:knowledge
 
-      - name: Verify Doc-Sync
+      - name: Check doc-sync (PR)
+        if: matrix.node-version == 24 && github.event_name == 'pull_request'
+        run: pnpm run check:doc-sync -- --base "origin/${{ github.base_ref }}" --ci
+
+      - name: Check doc-sync (push)
+        if: matrix.node-version == 24 && github.event_name == 'push'
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
         run: |
-          BASE_REF="${{ github.event.pull_request.base.sha || github.event.before }}"
+          BASE_REF="$BEFORE_SHA"
+          if [ -z "$BASE_REF" ] || [ "$BASE_REF" = "0000000000000000000000000000000000000000" ]; then
+            BASE_REF="HEAD~1"
+          fi
           pnpm run check:doc-sync -- --base "$BASE_REF" --ci
 
       - name: Verify npm tarball hygiene
+        if: matrix.node-version == 24
         run: |
-          PACK_JSON="$(npm pack --dry-run --json)"
+          PACK_JSON="$(npm pack --dry-run --json --ignore-scripts)"
           node -e '
             const data = JSON.parse(process.argv[1]);
             const files = data[0].files.map((f) => f.path);
@@ -75,7 +81,8 @@ jobs:
               p.startsWith(".local/") ||
               p.startsWith("scripts/") ||
               p.startsWith("tests/") ||
-              p.startsWith("src/")
+              p.startsWith("src/") ||
+              p.startsWith("playground/")
             );
             if (forbidden.length > 0) {
               console.error("Forbidden files found in npm tarball:", forbidden);

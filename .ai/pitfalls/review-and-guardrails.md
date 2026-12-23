@@ -22,7 +22,7 @@
 - **NG**: `tsconfig.json` や `src/` に `@/modules/...` のような非標準パスエイリアスを導入する。
 - **OK**: `src/` 内はすべて相対パス（`./modules/...`, `../index`）で記述する。
 - **理由**: npm ライブラリとして出力する `.d.ts` / `.d.mts` / `.d.cts` に未解決エイリアスが漏れると、利用側プロジェクトの TypeScript 解決が壊れるため。
-- **参照**: `tsconfig.json`, `build.config.ts`
+- **参照**: `tsconfig.json`, `tsdown.config.ts`
 
 ### 冗長な互換ラッパー・二重実装（SSoT 違反）
 - **NG**: 同じロジックを CLI 用・Vite プラグイン用・API 用で別々にコピペ実装する。
