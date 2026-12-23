@@ -883,4 +883,78 @@ export function useAll(
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('node_modules package entry re-exports (default->named, named->default, default-only entry) compile cleanly under strict + noUnusedLocals + verbatimModuleSyntax', async () => {
+    // @ts-expect-error RealProject is exposed by mock
+    const RealProject = (await import('ts-morph')).RealProject;
+    const project: Project = new RealProject({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        strict: true,
+        noUnusedLocals: true,
+        verbatimModuleSyntax: true,
+        types: [],
+      },
+    });
+
+    project.createSourceFile(
+      `${projectPath}/node_modules/reexport-named-pkg/impl.d.ts`,
+      `declare class NamedFoo { id: string; }\nexport default NamedFoo;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/reexport-named-pkg/index.d.ts`,
+      `export { default as NamedFoo } from './impl';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/reexport-default-pkg/impl.d.ts`,
+      `export interface AsDefaultFoo { id: string; }`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/reexport-default-pkg/index.d.ts`,
+      `export { AsDefaultFoo as default } from './impl';`,
+    );
+    project.createSourceFile(
+      `${projectPath}/node_modules/entry-default-pkg/index.d.ts`,
+      `declare class EntryDefaultFoo { id: string; }\nexport default EntryDefaultFoo;`,
+    );
+    project.createSourceFile(
+      `${projectPath}/server/api.ts`,
+      `import type { NamedFoo } from 'reexport-named-pkg';
+import type AsDefaultFoo from 'reexport-default-pkg';
+import EntryDefaultFoo from 'entry-default-pkg';
+
+export function useEntries(
+  a: NamedFoo,
+  b: AsDefaultFoo,
+  c: EntryDefaultFoo,
+): [NamedFoo, AsDefaultFoo, EntryDefaultFoo] {
+  return [a, b, c];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+
+    await generateAppsScriptTypes({
+      project: projectPath,
+      srcDir: 'server',
+      outDir: 'types/appsscript',
+      outputFile: 'client.ts',
+      projectInstance: project,
+      cache: false,
+      quiet: true,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+
+    const generatedFile = project.createSourceFile(
+      `${projectPath}/types/appsscript/client.ts`,
+      writtenContent,
+      { overwrite: true },
+    );
+    const diagnostics = generatedFile
+      .getPreEmitDiagnostics()
+      .map((d) => `TS${d.getCode()}: ${d.getMessageText()}`);
+
+    expect(diagnostics).toEqual([]);
+  });
 });

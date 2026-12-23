@@ -534,6 +534,30 @@ const matchesExportValue_ = (node: any, targetPath: string): boolean => {
   return false;
 };
 
+const extractExportTypePath_ = (node: unknown): string | null => {
+  if (typeof node === 'string') {
+    return node;
+  }
+  if (typeof node === 'object' && node !== null) {
+    const obj = node as Record<string, unknown>;
+    if (obj.types != null) {
+      const fromTypes = extractExportTypePath_(obj.types);
+      if (fromTypes != null) {
+        return fromTypes;
+      }
+    }
+    for (const key in obj) {
+      if (key !== 'types') {
+        const candidate = extractExportTypePath_(obj[key]);
+        if (candidate != null) {
+          return candidate;
+        }
+      }
+    }
+  }
+  return null;
+};
+
 /**
  * Resolves the module specifier for a given file path within node_modules.
  * Uses package.json 'exports' if available, otherwise falls back to 'types'/'typings' or package name.
@@ -739,6 +763,125 @@ export const generateAppsScriptTypes = async ({
       modulePath = `./${modulePath}`;
     }
     return modulePath;
+  };
+
+  const resolveNodeModuleEntryFile = (
+    declarationFile: SourceFile,
+    modulePath: string,
+  ): SourceFile => {
+    const declPath = declarationFile.getFilePath();
+    const pkg = findPackageJson_(path.dirname(declPath));
+    if (!pkg || typeof pkg.content?.name !== 'string') {
+      return declarationFile;
+    }
+
+    const normalizedPkgName = pkg.content.name.startsWith('@types/')
+      ? pkg.content.name.slice(7)
+      : pkg.content.name;
+    let exportKey = '.';
+    if (modulePath !== normalizedPkgName) {
+      if (!modulePath.startsWith(`${normalizedPkgName}/`)) {
+        return declarationFile;
+      }
+      exportKey = `./${modulePath.slice(normalizedPkgName.length + 1)}`;
+    }
+
+    const packageRoot = path.dirname(pkg.path).replace(/\\/g, '/');
+    const resolveRelativeCandidate = (rel: string): string =>
+      /^[a-zA-Z]:/.test(packageRoot)
+        ? path.resolve(packageRoot, rel).replace(/\\/g, '/')
+        : path.posix.resolve(packageRoot, rel);
+
+    const tryLoadEntryFile = (rel: string): SourceFile | undefined => {
+      const absPath = resolveRelativeCandidate(rel);
+      const candidates = [absPath];
+      if (absPath.endsWith('.js')) {
+        candidates.push(absPath.replace(/\.js$/, '.d.ts'));
+      } else if (absPath.endsWith('.mjs')) {
+        candidates.push(absPath.replace(/\.mjs$/, '.d.mts'));
+      } else if (absPath.endsWith('.cjs')) {
+        candidates.push(absPath.replace(/\.cjs$/, '.d.cts'));
+      }
+      for (const candidate of candidates) {
+        const existing = project.getSourceFile(candidate);
+        if (existing) {
+          return existing;
+        }
+        try {
+          if (
+            typeof fs.statSync === 'function' &&
+            fs.statSync(candidate, { throwIfNoEntry: false })?.isFile()
+          ) {
+            const added = project.addSourceFileAtPathIfExists(candidate);
+            if (added) {
+              return added;
+            }
+          }
+        } catch {
+          // ignore fs errors (e.g. virtual/mocked fs)
+        }
+      }
+      return undefined;
+    };
+
+    const pkgExports = pkg.content.exports;
+    if (pkgExports != null) {
+      let exportEntry: unknown;
+      if (typeof pkgExports === 'object' && !Array.isArray(pkgExports)) {
+        const exportsMap = pkgExports as Record<string, unknown>;
+        if (exportKey in exportsMap) {
+          exportEntry = exportsMap[exportKey];
+        } else if (exportKey === '.' && !('.' in exportsMap)) {
+          const hasSubpathKeys = Object.keys(exportsMap).some((k) =>
+            k.startsWith('.'),
+          );
+          if (!hasSubpathKeys) {
+            exportEntry = exportsMap;
+          }
+        }
+      } else if (exportKey === '.') {
+        exportEntry = pkgExports;
+      }
+      const exportTypePath = extractExportTypePath_(exportEntry);
+      if (exportTypePath != null) {
+        const resolved = tryLoadEntryFile(exportTypePath);
+        if (resolved) {
+          return resolved;
+        }
+      }
+    }
+
+    if (exportKey === '.') {
+      const mainTypes = pkg.content.types || pkg.content.typings;
+      if (typeof mainTypes === 'string') {
+        const resolved = tryLoadEntryFile(mainTypes);
+        if (resolved) {
+          return resolved;
+        }
+      }
+      const fallbackIndex = tryLoadEntryFile('./index.d.ts');
+      if (fallbackIndex) {
+        return fallbackIndex;
+      }
+    }
+
+    return declarationFile;
+  };
+
+  const resolveExportedNameForModule = (
+    declarationFile: SourceFile,
+    modulePath: string,
+    canonicalSymbol: MorphSymbol,
+    preferredName?: string,
+  ): string => {
+    const targetFile = declarationFile.getFilePath().includes('node_modules')
+      ? resolveNodeModuleEntryFile(declarationFile, modulePath)
+      : declarationFile;
+    return resolveExportedNameInFile(
+      targetFile,
+      canonicalSymbol,
+      preferredName,
+    );
   };
 
   // 1. First pass: Collect all exported declarations and functions from srcDir
@@ -1134,8 +1277,9 @@ export const generateAppsScriptTypes = async ({
 
     const modulePath = resolveExternalModulePath(aliasedFile);
     if (modulePath) {
-      const exportedName = resolveExportedNameInFile(
+      const exportedName = resolveExportedNameForModule(
         aliasedFile,
+        modulePath,
         aliased,
         localName,
       );
@@ -1656,8 +1800,9 @@ export const generateAppsScriptTypes = async ({
 
       const modulePath = resolveExternalModulePath(sourceFile);
       if (modulePath) {
-        const exportedName = resolveExportedNameInFile(
+        const exportedName = resolveExportedNameForModule(
           sourceFile,
+          modulePath,
           symbol,
           symbolName,
         );

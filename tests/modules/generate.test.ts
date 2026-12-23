@@ -3072,4 +3072,132 @@ export function useAll(
       "import type { Pub as Bar } from '../shared/renamed-only';",
     );
   });
+
+  it('node_modulesパッケージ入口（index.d.ts / exports）が別ファイルのdefaultや名前付きexportを再公開する場合、入口ファイルの公開export名を解決すること', async () => {
+    const { ModuleResolutionKind } = await import('ts-morph');
+    const project = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: {
+        moduleResolution: ModuleResolutionKind.Node16,
+        types: [],
+      },
+    });
+    const pkgContents = new Map<string, string>([
+      [
+        '/node_modules/reexport-named-pkg/package.json',
+        JSON.stringify({ name: 'reexport-named-pkg', types: './index.d.ts' }),
+      ],
+      [
+        '/node_modules/reexport-default-pkg/package.json',
+        JSON.stringify({
+          name: 'reexport-default-pkg',
+          types: './index.d.ts',
+        }),
+      ],
+      [
+        '/node_modules/entry-default-pkg/package.json',
+        JSON.stringify({
+          name: 'entry-default-pkg',
+          types: './index.d.ts',
+        }),
+      ],
+      [
+        '/node_modules/subpath-reexport-pkg/package.json',
+        JSON.stringify({
+          name: 'subpath-reexport-pkg',
+          exports: {
+            './sub': { types: './dist/sub.d.ts' },
+          },
+        }),
+      ],
+    ]);
+
+    const { readFileSync, existsSync } = await import('node:fs');
+    (existsSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      if (np.endsWith('package.json')) {
+        return pkgContents.has(np);
+      }
+      return true;
+    });
+    (readFileSync as Mock).mockImplementation((p: string) => {
+      const np = p.replace(/\\/g, '/');
+      return pkgContents.get(np) ?? JSON.stringify({ name: 'mock' });
+    });
+
+    for (const [pkgJsonPath, content] of pkgContents) {
+      project.createSourceFile(pkgJsonPath, content);
+    }
+
+    project.createSourceFile(
+      '/node_modules/reexport-named-pkg/impl.d.ts',
+      `declare class NamedFoo { id: string; }\nexport default NamedFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/reexport-named-pkg/index.d.ts',
+      `export { default as NamedFoo } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/reexport-default-pkg/impl.d.ts',
+      `export interface AsDefaultFoo { id: string; }`,
+    );
+    project.createSourceFile(
+      '/node_modules/reexport-default-pkg/index.d.ts',
+      `export { AsDefaultFoo as default } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/entry-default-pkg/index.d.ts',
+      `declare class EntryDefaultFoo { id: string; }\nexport default EntryDefaultFoo;`,
+    );
+
+    project.createSourceFile(
+      '/node_modules/subpath-reexport-pkg/dist/impl.d.ts',
+      `declare class SubFoo { id: string; }\nexport default SubFoo;`,
+    );
+    project.createSourceFile(
+      '/node_modules/subpath-reexport-pkg/dist/sub.d.ts',
+      `export { default as SubFoo } from './impl';`,
+    );
+
+    project.createSourceFile(
+      '/src/use-pkg-entries.ts',
+      `import type { NamedFoo } from 'reexport-named-pkg';
+import type AsDefaultFoo from 'reexport-default-pkg';
+import EntryDefaultFoo from 'entry-default-pkg';
+import type { SubFoo } from 'subpath-reexport-pkg/sub';
+
+export function useEntries(
+  a: NamedFoo,
+  b: AsDefaultFoo,
+  c: EntryDefaultFoo,
+  d: SubFoo,
+): [NamedFoo, AsDefaultFoo, EntryDefaultFoo, SubFoo] {
+  return [a, b, c, d];
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+
+    expect(writtenContent).toContain(
+      "import type { NamedFoo } from 'reexport-named-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as AsDefaultFoo } from 'reexport-default-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { default as EntryDefaultFoo } from 'entry-default-pkg';",
+    );
+    expect(writtenContent).toContain(
+      "import type { SubFoo } from 'subpath-reexport-pkg/sub';",
+    );
+  });
 });
