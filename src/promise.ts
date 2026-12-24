@@ -50,10 +50,10 @@ const tryDeserialize = (value: unknown, serializer: JsonCodec): unknown => {
   if (typeof value !== 'string') {
     return value;
   }
-  if (serializer.canParse && !serializer.canParse(value)) {
-    return value;
-  }
   try {
+    if (serializer.canParse && !serializer.canParse(value)) {
+      return value;
+    }
     return serializer.parse(value);
   } catch {
     return value;

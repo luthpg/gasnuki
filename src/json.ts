@@ -72,7 +72,12 @@ const isLikelyHostObject = (value: Record<string, unknown>): boolean => {
   }
   let hasFunction = false;
   for (const k of keys) {
-    if (typeof value[k] === 'function') {
+    const desc = Object.getOwnPropertyDescriptor(value, k);
+    if (
+      desc !== undefined &&
+      'value' in desc &&
+      typeof desc.value === 'function'
+    ) {
       hasFunction = true;
     } else {
       return false;
@@ -221,14 +226,34 @@ function dateReviver(_key: string, value: unknown): unknown {
  * @param options 警告出力などの任意オプション
  * @returns 型情報を保持した JSON 文字列
  */
+const getRawPropertyValue = (
+  holder: unknown,
+  key: string,
+  fallbackValue: unknown,
+): unknown => {
+  if (typeof holder !== 'object' || holder === null) {
+    return fallbackValue;
+  }
+  let current: object | null = holder;
+  while (current !== null) {
+    const desc = Object.getOwnPropertyDescriptor(current, key);
+    if (desc !== undefined) {
+      return 'value' in desc ? desc.value : fallbackValue;
+    }
+    current = Object.getPrototypeOf(current);
+  }
+  return fallbackValue;
+};
+
 export const serialize = <T>(
   data: T,
   options?: SerializeOptions,
 ): JsonString<T> => {
+  let isRoot = true;
   const replacer = options?.warn
     ? function (this: unknown, key: string, value: unknown): unknown {
-        const rawValue =
-          key === '' ? data : (this as Record<string, unknown>)[key];
+        const rawValue = isRoot ? data : getRawPropertyValue(this, key, value);
+        isRoot = false;
         const reason = detectLossyPlainJsonValue(rawValue);
         if (reason != null) {
           emitWarning(options, key, reason);
@@ -281,14 +306,15 @@ export const createSerializer = (codec: JsonCodec): TypedSerializer => {
   };
 
   const typed: TypedSerializer = {
-    stringify: codec.stringify,
-    parse: codec.parse,
+    stringify: (value) => codec.stringify(value),
+    parse: (text) => codec.parse(text),
     serialize: serializeFn,
     deserialize: deserializeFn,
   };
 
   if (codec.canParse) {
-    typed.canParse = codec.canParse;
+    const canParseFn = codec.canParse;
+    typed.canParse = (text) => canParseFn.call(codec, text);
   }
 
   return typed;
@@ -332,6 +358,7 @@ const encodeTaggedValue = (
   seen: WeakSet<object>,
   options: SerializeOptions | undefined,
   currentPath: string,
+  key: string,
 ): unknown => {
   if (value === undefined) {
     return { [TAG_KEY]: 'U' };
@@ -403,8 +430,8 @@ const encodeTaggedValue = (
             ? `${currentPath}[${index}]`
             : `[${index}]`;
           entries.push([
-            encodeTaggedValue(k, seen, options, `${itemPath}.key`),
-            encodeTaggedValue(v, seen, options, `${itemPath}.value`),
+            encodeTaggedValue(k, seen, options, `${itemPath}.key`, ''),
+            encodeTaggedValue(v, seen, options, `${itemPath}.value`, ''),
           ]);
           index++;
         }
@@ -417,7 +444,7 @@ const encodeTaggedValue = (
           const itemPath = currentPath
             ? `${currentPath}[${index}]`
             : `[${index}]`;
-          items.push(encodeTaggedValue(v, seen, options, itemPath));
+          items.push(encodeTaggedValue(v, seen, options, itemPath, ''));
           index++;
         }
         return { [TAG_KEY]: 'S', v: items };
@@ -425,19 +452,23 @@ const encodeTaggedValue = (
       if (Array.isArray(value)) {
         return value.map((item, idx) => {
           const itemPath = currentPath ? `${currentPath}[${idx}]` : `[${idx}]`;
-          const encoded = encodeTaggedValue(item, seen, options, itemPath);
+          const encoded = encodeTaggedValue(
+            item,
+            seen,
+            options,
+            itemPath,
+            String(idx),
+          );
           return encoded === undefined ? null : encoded;
         });
       }
 
       const toJsonMethod = (value as { toJSON?: unknown }).toJSON;
       if (typeof toJsonMethod === 'function') {
-        return encodeTaggedValue(
-          toJsonMethod.call(value),
-          seen,
-          options,
-          currentPath,
-        );
+        const jsonValue = toJsonMethod.call(value, key);
+        if (jsonValue !== value) {
+          return encodeTaggedValue(jsonValue, seen, options, currentPath, key);
+        }
       }
 
       const unsupportedReason = detectUnsupportedTaggedValue(value);
@@ -462,7 +493,7 @@ const encodeTaggedValue = (
         setSafeProperty(
           encodedObj,
           k,
-          encodeTaggedValue(propVal, seen, options, nextPath),
+          encodeTaggedValue(propVal, seen, options, nextPath, k),
         );
       }
       return hasTagKey ? { [TAG_KEY]: 'O', v: encodedObj } : encodedObj;
@@ -535,12 +566,12 @@ const decodeTaggedValue = (value: unknown): unknown => {
           if (Array.isArray(obj.v)) {
             const map = new Map<unknown, unknown>();
             for (const entry of obj.v) {
-              if (Array.isArray(entry) && entry.length === 2) {
-                map.set(
-                  decodeTaggedValue(entry[0]),
-                  decodeTaggedValue(entry[1]),
+              if (!Array.isArray(entry) || entry.length !== 2) {
+                throw new SyntaxError(
+                  '[gasnuki] Malformed taggedSerializer entry for tag: M',
                 );
               }
+              map.set(decodeTaggedValue(entry[0]), decodeTaggedValue(entry[1]));
             }
             return map;
           }
@@ -602,6 +633,7 @@ export const createTaggedSerializer = (
       value,
       new WeakSet<object>(),
       options,
+      '',
       '',
     );
     if (encoded === undefined) {

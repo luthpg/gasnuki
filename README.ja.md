@@ -238,7 +238,7 @@ async function fetchData() {
 
 #### ゼロ依存 `taggedSerializer` と外部シリアライザ連携（BYOS）
 
-`Map`・`Set`・`RegExp`・`BigInt`・`undefined`・`NaN`/`Infinity` の復元や、通常の文字列（`"123"`・`"true"`・ISO 日付文字列等）の誤変換防止が必要な場合は、標準内蔵のゼロ依存 `taggedSerializer` や、`createSerializer` による外部シリアライザ（`superjson` / `devalue` 等）連携を利用できます。
+`Map`・`Set`・`RegExp`・`BigInt`・`undefined`・`NaN`/`Infinity` の復元が必要な場合は、標準内蔵のゼロ依存 `taggedSerializer` や、`createSerializer` による外部シリアライザ（`superjson` / `devalue` 等）連携を利用できます。通常の文字列（`"123"`・`"true"`・ISO 日付文字列等）の誤変換を防ぐには、`canParse` を備えた `taggedSerializer`、または対象形式を識別する `canParse` を実装したカスタム codec を使用してください（`createSerializer` は外部 codec に `canParse` を自動追加しません）。
 
 ```ts
 // 内蔵のゼロ依存 taggedSerializer を使用

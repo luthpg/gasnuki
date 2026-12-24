@@ -451,4 +451,94 @@ describe('taggedSerializer / createTaggedSerializer', () => {
     expect(warnings.some((w) => w.includes('Function'))).toBe(true);
     expect(warnings.some((w) => w.includes('Symbol'))).toBe(true);
   });
+
+  it('warn: true の警告処理で getter を再実行せず、空文字列キーの非対応値も検知できること', () => {
+    let getterCalls = 0;
+    const objWithGetter = {
+      get count() {
+        getterCalls += 1;
+        if (getterCalls > 1) {
+          throw new Error('getter called more than once');
+        }
+        return 7;
+      },
+      '': new Map([['k', 'v']]),
+    };
+
+    const warnings: string[] = [];
+    const serialized = serialize(objWithGetter, {
+      warn: true,
+      onWarn: (msg) => warnings.push(msg),
+    });
+
+    expect(getterCalls).toBe(1);
+    expect(JSON.parse(serialized)).toEqual({ count: 7, '': {} });
+    expect(warnings.some((w) => w.includes('Map'))).toBe(true);
+  });
+
+  it('createSerializer が元の codec の receiver(this) を保持すること', () => {
+    class PrefixedCodec implements JsonCodec {
+      constructor(private readonly prefix: string) {}
+      stringify(value: unknown): string {
+        return `${this.prefix}${JSON.stringify(value)}`;
+      }
+      parse(text: string): unknown {
+        return JSON.parse(text.slice(this.prefix.length));
+      }
+      canParse(text: string): boolean {
+        return text.startsWith(this.prefix);
+      }
+    }
+
+    const wrapped = createSerializer(new PrefixedCodec('PRE:'));
+    const encoded = wrapped.stringify({ ok: true });
+    expect(encoded).toBe('PRE:{"ok":true}');
+    expect(wrapped.canParse?.(encoded)).toBe(true);
+    expect(wrapped.canParse?.('{"ok":true}')).toBe(false);
+    expect(wrapped.parse(encoded)).toEqual({ ok: true });
+  });
+
+  it('taggedSerializer が toJSON の this 返却とキー引数を標準 JSON.stringify と同様に扱うこと', () => {
+    const selfReturning = {
+      value: 42,
+      toJSON() {
+        return this;
+      },
+    };
+    const decodedSelf = taggedSerializer.deserialize(
+      taggedSerializer.serialize(selfReturning),
+    ) as Record<string, unknown>;
+    expect(decodedSelf).toEqual({ value: 42 });
+
+    const seenKeys: string[] = [];
+    const keyAware = {
+      toJSON(key: string) {
+        seenKeys.push(key);
+        return `key:${key}`;
+      },
+    };
+    const decodedKeys = taggedSerializer.deserialize(
+      taggedSerializer.serialize({
+        prop: keyAware,
+        list: [keyAware],
+      }),
+    ) as unknown as { prop: string; list: string[] };
+    expect(decodedKeys).toEqual({ prop: 'key:prop', list: ['key:0'] });
+    expect(seenKeys).toEqual(['prop', '0']);
+
+    seenKeys.length = 0;
+    const decodedRoot = taggedSerializer.deserialize(
+      taggedSerializer.serialize(keyAware),
+    );
+    expect(decodedRoot).toBe('key:');
+    expect(seenKeys).toEqual(['']);
+  });
+
+  it('taggedSerializer で不正な Map エントリ（2要素配列以外）は SyntaxError を投げること', () => {
+    expect(() =>
+      taggedSerializer.deserialize(
+        '{"__gasnuki__":1,"v":{"__g":"M","v":[[1]]}}' as JsonString<unknown>,
+      ),
+    ).toThrow(SyntaxError);
+  });
 });

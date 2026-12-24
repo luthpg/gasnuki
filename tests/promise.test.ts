@@ -654,4 +654,47 @@ describe('getPromisedServerScripts', () => {
     const raw = await gas.getRaw();
     expect(raw).toBe(encoded);
   });
+
+  it('独自 serializer.canParse が例外を投げても実 GAS 経路・モック経路ともに元の文字列を返すこと', async () => {
+    const throwingCanParseCodec = {
+      stringify: (v: unknown) => JSON.stringify(v),
+      parse: (s: string) => JSON.parse(s),
+      canParse: (s: string) => {
+        const parsed = JSON.parse(s);
+        return Boolean(parsed?.__custom);
+      },
+    };
+
+    // モック経路
+    (globalThis as any).google = undefined;
+    const mockGas = getPromisedServerScripts<{
+      getText: () => string;
+    }>({
+      serializer: throwingCanParseCodec,
+      mockupFunctions: {
+        getText: async () => 'plain text',
+      },
+    });
+    expect(await mockGas.getText()).toBe('plain text');
+
+    // 実 GAS 経路（withSuccessHandler 内で例外が未捕捉にならず resolve されること）
+    (globalThis as any).google = {
+      script: {
+        run: {
+          withSuccessHandler: vi.fn((handler: (v: unknown) => void) => ({
+            withFailureHandler: vi.fn().mockReturnValue({
+              getText: () => handler('plain text'),
+            }),
+          })),
+          getText: vi.fn(),
+        },
+      },
+    };
+    const realGas = getPromisedServerScripts<{
+      getText: () => string;
+    }>({
+      serializer: throwingCanParseCodec,
+    });
+    expect(await realGas.getText()).toBe('plain text');
+  });
 });

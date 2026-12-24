@@ -238,7 +238,7 @@ async function fetchData() {
 
 #### Zero-Dependency `taggedSerializer` & Custom Serializers (BYOS)
 
-When you need to preserve `Map`, `Set`, `RegExp`, `BigInt`, `undefined`, `NaN`/`Infinity`, or avoid coercing plain strings like `"123"` / `"true"` / ISO date strings, use the built-in zero-dependency `taggedSerializer` or wrap any external serializer (such as `superjson` or `devalue`) via `createSerializer`:
+When you need to preserve `Map`, `Set`, `RegExp`, `BigInt`, `undefined`, or `NaN`/`Infinity`, use the built-in zero-dependency `taggedSerializer` or wrap any external serializer (such as `superjson` or `devalue`) via `createSerializer`. To prevent coercing plain strings (such as `"123"`, `"true"`, or ISO date strings) returned by non-serialized functions, use `taggedSerializer` or a custom codec implementing an appropriate `canParse` predicate (`createSerializer` does not add `canParse` automatically):
 
 ```ts
 // Using built-in zero-dependency taggedSerializer

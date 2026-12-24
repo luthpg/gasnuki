@@ -261,7 +261,7 @@ async function fetchData() {
 |--------|----------------------------------|--------------------|
 | 有効な ISO 8601 日付 (`2024-02-29T00:00:00.000Z`) | `Date` に自動復元 | `Date` は `Date`、文字列は `string` のまま保持 |
 | 存在しない暦日 (`2023-02-29T00:00:00.000Z`, `2023-13-45...`) | 文字列のまま保持（ロールオーバー誤変換を防止） | 文字列のまま保持 |
-| `Map`, `Set`, `RegExp`, `BigInt`, `Error` | JSON 標準（`{}` 化 / `BigInt` は例外） | 完全復元 |
+| `Map`, `Set`, `RegExp`, `BigInt`, `Error` | JSON 標準（`{}` 化 / `BigInt` は例外） | 復元（`Error` は `name`/`message`/`stack` を復元。サブクラス prototype や `cause` 等の追加プロパティは非対応） |
 | `NaN`, `Infinity`, `-Infinity`, `-0` | JSON 標準どおり `null` / `0` に変換 | 完全復元 |
 | `undefined`（トップレベル / プロパティ / 配列） | トップレベルは `TypeError`、プロパティは除外 | 完全復元 |
 | 素の文字列 `"123"` / `"true"`（混在関数） | `parseJson: true` 時に数値/真偽値化に注意 | `canParse` 判定により文字列のまま保持 |
@@ -270,7 +270,8 @@ async function fetchData() {
 
 #### `taggedSerializer` と外部シリアライザ（BYOS: `superjson` / `devalue` 等）
 
-`Map`・`Set`・`BigInt` 等の高度な型保持や、素の文字列誤変換を防ぎたい場合は、ゼロ依存の `taggedSerializer` または `createSerializer()` を使用します。
+`Map`・`Set`・`BigInt` 等の高度な型保持を行いたい場合は、ゼロ依存の `taggedSerializer` または `createSerializer()` による外部シリアライザ連携を使用します。  
+なお、非シリアライズ関数が返す素の文字列（`"123"` や `"true"` 等）の誤変換を防ぐには、`canParse` を備えた `taggedSerializer`、または対象形式を適切に識別する `canParse` を実装したカスタム codec が必要です（`createSerializer()` は外部 codec に存在しない `canParse` を自動付与しません）。
 
 ```ts
 // shared/serializer.ts（ゼロ依存 taggedSerializer の例）
@@ -280,6 +281,20 @@ export { taggedSerializer as gasSerializer } from '@ciderjs/gasnuki/json';
 // import superjson from 'superjson';
 // import { createSerializer } from '@ciderjs/gasnuki/json';
 // export const gasSerializer = createSerializer(superjson);
+```
+
+サーバー側・クライアント側の双方で同じ `gasSerializer` を使用してください（サーバー側が標準の `serialize()` のままだと、`taggedSerializer.canParse` は通常の JSON 文字列を拒否するため復元されません）。
+
+```ts
+// server/code.ts
+import { gasSerializer } from '../shared/serializer';
+
+export function getAppData() {
+  return gasSerializer.serialize<AppData>({
+    updatedAt: new Date(),
+    user: 'Alice',
+  });
+}
 ```
 
 ```ts
