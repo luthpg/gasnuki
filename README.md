@@ -209,21 +209,22 @@ async function fetchData() {
 }
 ```
 
-### Type-Safe JSON Parsing (Optional)
+### Type-Safe JSON Parsing & Pluggable Serializer (Optional)
 
 Normally, using `JSON.parse()` for communication between Google Apps Script and the client results in an `any` return type. Additionally, types like `Date` are converted to strings during serialization and require manual restoration.
 
 `gasnuki` preserves the original type information as a Branded Type (`JsonString<T>`), enabling **type-safe restoration without using `any`**.
 
-By passing `{ parseJson: true }` as the second argument to `getPromisedServerScripts`, it will automatically deserialize return values that were `serialize()`-ed on the server side, including proper `Date` object recovery.
+By passing `{ parseJson: true }` to `getPromisedServerScripts`, it will automatically deserialize return values that were `serialize()`-ed on the server side, including strict ISO 8601 `Date` recovery.
 
 ```ts
 // Server-side (Apps Script)
-// const getAppData = () => serialize({ updatedAt: new Date(), user: 'Alice' });
+// import { serialize } from '@ciderjs/gasnuki/json';
+// export const getAppData = () => serialize({ updatedAt: new Date(), user: 'Alice' });
 
 // Client-side
 export const gas = getPromisedServerScripts<ServerScripts>({
-  parseJson: true
+  parseJson: true,
 });
 
 async function fetchData() {
@@ -233,6 +234,34 @@ async function fetchData() {
   console.log(result.user); // 'Alice' (string)
   console.log(result.updatedAt instanceof Date); // true
 }
+```
+
+#### Zero-Dependency `taggedSerializer` & Custom Serializers (BYOS)
+
+When you need to preserve `Map`, `Set`, `RegExp`, `BigInt`, `undefined`, `NaN`/`Infinity`, or avoid coercing plain strings like `"123"` / `"true"` / ISO date strings, use the built-in zero-dependency `taggedSerializer` or wrap any external serializer (such as `superjson` or `devalue`) via `createSerializer`:
+
+```ts
+// Using built-in zero-dependency taggedSerializer
+import { taggedSerializer } from '@ciderjs/gasnuki/json';
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+
+// Server-side
+export const getRichData = () =>
+  taggedSerializer.serialize({
+    updatedAt: new Date(),
+    isoText: '2025-01-01T00:00:00.000Z', // kept as string
+    tags: new Set(['gas', 'ts']),
+  });
+
+// Client-side (`parseJson` is automatically enabled when `serializer` is set)
+export const gas = getPromisedServerScripts<ServerScripts>({
+  serializer: taggedSerializer,
+});
+
+// Or Bring Your Own Serializer (e.g., superjson)
+// import superjson from 'superjson';
+// import { createSerializer } from '@ciderjs/gasnuki/json';
+// export const serializer = createSerializer(superjson);
 ```
 
 ## Contributing

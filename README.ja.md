@@ -209,21 +209,22 @@ async function fetchData() {
 }
 ```
 
-### 型安全な JSON パース (Optional)
+### 型安全な JSON パース & Pluggable Serializer (Optional)
 
 通常、Google Apps Script とクライアント間の通信で `JSON.parse()` を使うと戻り値が `any` になってしまいます。また、`Date` 型などはシリアライズの過程で文字列に変換され、手動での復元が必要になります。
 
 `gasnuki` は、シリアライズ前の型情報を Branded Type (`JsonString<T>`) として保持することで、**`any` を介さない型安全な復元**を可能にします。
 
-`getPromisedServerScripts` のオプションに `{ parseJson: true }` を指定すると、サーバー側で `serialize()` された戻り値を自動でデシリアライズし、`Date` オブジェクトも正しく復元します。
+`getPromisedServerScripts` のオプションに `{ parseJson: true }` を指定すると、サーバー側で `serialize()` された戻り値を自動でデシリアライズし、`Date` オブジェクトも厳密に復元します。
 
 ```ts
 // サーバー側 (Apps Script)
-// const getAppData = () => serialize({ updatedAt: new Date(), user: 'Alice' });
+// import { serialize } from '@ciderjs/gasnuki/json';
+// export const getAppData = () => serialize({ updatedAt: new Date(), user: 'Alice' });
 
 // クライアント側
 export const gas = getPromisedServerScripts<ServerScripts>({
-  parseJson: true
+  parseJson: true,
 });
 
 async function fetchData() {
@@ -233,6 +234,34 @@ async function fetchData() {
   console.log(result.user); // 'Alice' (string)
   console.log(result.updatedAt instanceof Date); // true
 }
+```
+
+#### ゼロ依存 `taggedSerializer` と外部シリアライザ連携（BYOS）
+
+`Map`・`Set`・`RegExp`・`BigInt`・`undefined`・`NaN`/`Infinity` の復元や、通常の文字列（`"123"`・`"true"`・ISO 日付文字列等）の誤変換防止が必要な場合は、標準内蔵のゼロ依存 `taggedSerializer` や、`createSerializer` による外部シリアライザ（`superjson` / `devalue` 等）連携を利用できます。
+
+```ts
+// 内蔵のゼロ依存 taggedSerializer を使用
+import { taggedSerializer } from '@ciderjs/gasnuki/json';
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+
+// サーバー側
+export const getRichData = () =>
+  taggedSerializer.serialize({
+    updatedAt: new Date(),
+    isoText: '2025-01-01T00:00:00.000Z', // string のまま保持
+    tags: new Set(['gas', 'ts']),
+  });
+
+// クライアント側（`serializer` 指定時は `parseJson` が自動的に有効になります）
+export const gas = getPromisedServerScripts<ServerScripts>({
+  serializer: taggedSerializer,
+});
+
+// 外部シリアライザ（superjson 等）を注入する場合
+// import superjson from 'superjson';
+// import { createSerializer } from '@ciderjs/gasnuki/json';
+// export const serializer = createSerializer(superjson);
 ```
 
 ## コントリビュート

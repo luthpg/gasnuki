@@ -22,8 +22,8 @@
 
 ## 4. クライアント側 Proxy / JSON パターン
 
-- **`src/promise.ts`**: `new Proxy(mockupFunctions, { get })` で `google.script.run` の有無を実行時判定する。`parseJson: true` の場合でも、`deserialize` が例外を投げた場合は生文字列を返す安全設計を維持する。
-- **`src/json.ts`**: `declare const __brand: unique symbol` による Branded Type `JsonString<T>` で、ランタイムコストゼロのまま型情報 `T` を伝搬する。`dateReviver` では正規表現一致後に `!Number.isNaN(date.getTime())` で不正日付（例: `2023-13-45`）を除外する。
+- **`src/promise.ts`**: `new Proxy(mockupFunctions, { get })` で `google.script.run` の有無を実行時判定する。`parseJson: true` または `serializer` 指定時は `tryDeserialize` で `canParse` 事前判定と `parse` 例外時の生文字列フォールバックを行う。
+- **`src/json.ts`**: `declare const __brand: unique symbol` による Branded Type `JsonString<T>` で、ランタイムコストゼロのまま型情報 `T` を伝搬する。`dateReviver` は固定長正規表現一致後に `date.toISOString() === value` でロールオーバーを除外し、高度な型保持や素文字列誤変換防止が必要な場合は `taggedSerializer` または `createSerializer`（BYOS）を提供する。
 
 ## 5. CLI エントリ分離（`src/cli.ts` と `src/modules/cli.ts`）
 

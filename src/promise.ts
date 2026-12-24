@@ -1,4 +1,11 @@
-import { deserialize, type JsonString } from './json';
+import {
+  defaultSerializer,
+  type JsonCodec,
+  type JsonString,
+  type TypedSerializer,
+} from './json';
+
+export type { JsonCodec, JsonString, TypedSerializer };
 
 export type Promised<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
@@ -17,13 +24,40 @@ export type PromisedWithJson<T> = {
 export type PartialScriptType<T> = Partial<Promised<T>>;
 export type PartialScriptTypeWithJson<T> = Partial<PromisedWithJson<T>>;
 
+type MockFunctionsOption<T, IsJson extends boolean> = [IsJson] extends [true]
+  ? Partial<{
+      [K in keyof T]: T[K] extends (...args: infer A) => infer R
+        ? (...args: A) => Promise<R | UnwrapJson<R>>
+        : T[K];
+    }>
+  : PartialScriptType<T>;
+
 export type GetPromisedServerScriptsOptions<
   T,
   IsJson extends boolean = boolean,
 > = {
-  mockupFunctions?: PartialScriptType<T>;
+  mockupFunctions?: MockFunctionsOption<T, IsJson>;
   parseJson?: IsJson;
+  /**
+   * カスタムシリアライザ（`taggedSerializer`, `createSerializer(superjson)`, `superjson`, `devalue` 等）。
+   * 指定した場合、`parseJson` が明示的に `false` でない限り自動的にデシリアライズが有効になります。
+   */
+  serializer?: JsonCodec;
   strictMock?: boolean;
+};
+
+const tryDeserialize = (value: unknown, serializer: JsonCodec): unknown => {
+  if (typeof value !== 'string') {
+    return value;
+  }
+  if (serializer.canParse && !serializer.canParse(value)) {
+    return value;
+  }
+  try {
+    return serializer.parse(value);
+  } catch {
+    return value;
+  }
 };
 
 export function getPromisedServerScripts<
@@ -32,6 +66,18 @@ export function getPromisedServerScripts<
     'withSuccessHandler' | 'withFailureHandler' | 'withUserObject'
   >,
 >(options: GetPromisedServerScriptsOptions<T, true>): PromisedWithJson<T>;
+
+export function getPromisedServerScripts<
+  T extends Record<string, (...args: any[]) => any> = Omit<
+    typeof google.script.run,
+    'withSuccessHandler' | 'withFailureHandler' | 'withUserObject'
+  >,
+>(
+  options: Omit<GetPromisedServerScriptsOptions<T, true>, 'parseJson'> & {
+    parseJson?: undefined;
+    serializer: JsonCodec;
+  },
+): PromisedWithJson<T>;
 
 export function getPromisedServerScripts<
   T extends Record<string, (...args: any[]) => any> = Omit<
@@ -50,9 +96,12 @@ export function getPromisedServerScripts<
 ): Promised<T> | PromisedWithJson<T> {
   const {
     mockupFunctions = {},
-    parseJson = false,
+    parseJson,
+    serializer,
     strictMock = true,
   } = options;
+  const shouldParseJson = parseJson ?? Boolean(serializer);
+  const activeSerializer: JsonCodec = serializer ?? defaultSerializer;
 
   return new Proxy<
     Record<string, ((...arg: any[]) => Promise<any>) | undefined>
@@ -71,19 +120,12 @@ export function getPromisedServerScripts<
             };
           }
         }
-        if (!parseJson) {
+        if (!shouldParseJson) {
           return mockFunc;
         }
         return async (...args: any[]) => {
           const res = await mockFunc(...args);
-          if (typeof res === 'string') {
-            try {
-              return deserialize(res as any);
-            } catch {
-              return res;
-            }
-          }
-          return res;
+          return tryDeserialize(res, activeSerializer);
         };
       }
       if (!(method in google.script.run)) {
@@ -93,15 +135,9 @@ export function getPromisedServerScripts<
         new Promise((resolve, reject) => {
           google.script.run
             .withSuccessHandler((res) => {
-              if (parseJson && typeof res === 'string') {
-                try {
-                  resolve(deserialize(res as any));
-                } catch {
-                  resolve(res);
-                }
-              } else {
-                resolve(res);
-              }
+              resolve(
+                shouldParseJson ? tryDeserialize(res, activeSerializer) : res,
+              );
             })
             .withFailureHandler(reject)
             [method](...args);

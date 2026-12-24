@@ -18,21 +18,26 @@ Node.js 上で型定義生成および設定定義を行うメインエントリ
 GAS クライアント（ブラウザ）向けの `google.script.run` Promise ラッパー。外部依存ゼロ。
 
 - `getPromisedServerScripts<T>(options?: GetPromisedServerScriptsOptions<T, IsJson>): Promised<T> | PromisedWithJson<T>`
-  - `mockupFunctions?: PartialScriptType<T>`（デフォルト `{}`）
-  - `parseJson?: boolean`（デフォルト `false`。`true` 時は戻り値の文字列を `deserialize` 試行し、失敗時は元文字列を返却）
+  - `mockupFunctions?: PartialScriptType<T>`（デフォルト `{}`。`parseJson: true` または `serializer` 指定時は戻り値として `JsonString<U>` と生値 `U` の両方を許容）
+  - `parseJson?: boolean`（デフォルト `false`。`serializer` 指定時は明示的に `false` でない限り自動で有効化。受信文字列に対し `serializer.canParse` が `false` ならパースせず、パース失敗時は元文字列を返却）
+  - `serializer?: JsonCodec`（任意のカスタムシリアライザ。`taggedSerializer` / `createSerializer(superjson)` / `superjson` / `devalue` 等を注入可能）
   - `strictMock?: boolean`（デフォルト `true`。`false` 時は未定義モック呼び出し時に警告ログを出して `undefined` を返す async 関数へフォールバック）
   - **挙動契約**:
     - `google.script.run` が存在しない環境では `mockupFunctions` を使用。
     - `google.script.run` が存在する環境では常に実 GAS 関数を呼び出し、存在しないメソッド名は `Error(\`Method ${method} not found in AppsScript.\`)` をスロー。
-- 公開型: `Promised<T>`, `PromisedWithJson<T>`, `PartialScriptType<T>`, `PartialScriptTypeWithJson<T>`, `GetPromisedServerScriptsOptions<T, IsJson>`。
+- 公開型: `Promised<T>`, `PromisedWithJson<T>`, `PartialScriptType<T>`, `PartialScriptTypeWithJson<T>`, `GetPromisedServerScriptsOptions<T, IsJson>`, `JsonCodec`, `JsonString<T>`, `TypedSerializer`。
 
 ## 3. `@ciderjs/gasnuki/json`（`src/json.ts`）
 
 GAS サーバー・クライアント間の型安全な JSON 変換ユーティリティ。外部依存ゼロ。
 
 - `type JsonString<T>`: Branded Type（`string & { [__brand]: T }`）。
-- `serialize<T>(data: T): JsonString<T>`: `JSON.stringify` でシリアライズ。
-- `deserialize<T>(json: JsonString<T>): T`: ISO 8601 UTC 日付文字列（`YYYY-MM-DDTHH:mm:ss.sssZ`）を `Date` へ自動復元してパース。
+- `interface JsonCodec` / `interface TypedSerializer` / `interface SerializeOptions`: Pluggable Serializer（BYOS）および警告オプション型。
+- `serialize<T>(data: T, options?: SerializeOptions): JsonString<T>`: `JSON.stringify` でシリアライズ。トップレベル `undefined`/関数/`Symbol` 等は `TypeError` をスロー。`warn: true` 指定時は `Map`/`Set`/`RegExp`/`Error`/`Invalid Date`/非プレーン・GAS ホストオブジェクト等を警告。
+- `deserialize<T>(json: JsonString<T>): T`: 有効な ISO 8601 UTC 日付文字列（`YYYY-MM-DDTHH:mm:ss.sssZ` かつ `date.toISOString() === value` の往復一致）のみ `Date` へ自動復元してパース。
+- `createSerializer(codec: JsonCodec): TypedSerializer`: `superjson` / `devalue` 等の外部コーデックを `JsonString<T>` 対応の型安全シリアライザへラップ。
+- `defaultSerializer`: 標準の `serialize` / `deserialize` を束ねた `TypedSerializer`。
+- `createTaggedSerializer(options?: SerializeOptions): TypedSerializer` / `taggedSerializer`: ゼロ依存の型タグ付き Envelope シリアライザ（`Date`, `Map`, `Set`, `RegExp`, `BigInt`, `undefined`, `NaN`, `±Infinity`, `-0`, `Error` を復元し、`canParse` により素の文字列誤変換を防止）。
 
 ## 4. `@ciderjs/gasnuki/vite`（`src/vite.ts`）
 
