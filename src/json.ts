@@ -354,12 +354,28 @@ const setSafeProperty = (
 };
 
 const encodeTaggedValue = (
-  value: unknown,
+  rawValue: unknown,
   seen: WeakSet<object>,
   options: SerializeOptions | undefined,
   currentPath: string,
   key: string,
 ): unknown => {
+  let value = rawValue;
+  if (
+    typeof value === 'object' &&
+    value !== null &&
+    !(value instanceof Date) &&
+    !(value instanceof RegExp) &&
+    !(value instanceof Error) &&
+    !(value instanceof Map) &&
+    !(value instanceof Set)
+  ) {
+    const toJsonMethod = (value as { toJSON?: unknown }).toJSON;
+    if (typeof toJsonMethod === 'function') {
+      value = toJsonMethod.call(value, key);
+    }
+  }
+
   if (value === undefined) {
     return { [TAG_KEY]: 'U' };
   }
@@ -461,14 +477,6 @@ const encodeTaggedValue = (
           );
           return encoded === undefined ? null : encoded;
         });
-      }
-
-      const toJsonMethod = (value as { toJSON?: unknown }).toJSON;
-      if (typeof toJsonMethod === 'function') {
-        const jsonValue = toJsonMethod.call(value, key);
-        if (jsonValue !== value) {
-          return encodeTaggedValue(jsonValue, seen, options, currentPath, key);
-        }
       }
 
       const unsupportedReason = detectUnsupportedTaggedValue(value);

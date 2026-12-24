@@ -532,6 +532,62 @@ describe('taggedSerializer / createTaggedSerializer', () => {
     );
     expect(decodedRoot).toBe('key:');
     expect(seenKeys).toEqual(['']);
+
+    // toJSON の戻り値自身には toJSON を再適用せず、子要素には適用すること
+    const inner = {
+      id: 1,
+      child: {
+        toJSON() {
+          return 'child-converted';
+        },
+      },
+      toJSON() {
+        return 'should-not-run';
+      },
+    };
+    const outer = {
+      toJSON() {
+        return inner;
+      },
+    };
+    const decodedNested = taggedSerializer.deserialize(
+      taggedSerializer.serialize({ value: outer }),
+    ) as unknown as { value: { id: number; child: string } };
+    expect(decodedNested).toEqual({
+      value: { id: 1, child: 'child-converted' },
+    });
+
+    // 子の toJSON で循環が断たれるオブジェクトを誤検出しないこと
+    const nonCyclicViaToJson = {
+      toJSON(key: string): unknown {
+        return key === 'child' ? 'leaf' : { child: this };
+      },
+    };
+    const decodedNonCyclic = taggedSerializer.deserialize(
+      taggedSerializer.serialize(nonCyclicViaToJson),
+    ) as unknown as { child: string };
+    expect(decodedNonCyclic).toEqual({ child: 'leaf' });
+
+    // カスタム toJSON を持つ配列は配列分岐より前に toJSON が適用されること
+    const arrayWithToJson = Object.assign([1, 2], {
+      toJSON() {
+        return 'custom-array';
+      },
+    });
+    expect(
+      taggedSerializer.deserialize(taggedSerializer.serialize(arrayWithToJson)),
+    ).toBe('custom-array');
+
+    const selfReturningArray = Object.assign([1, 2], {
+      toJSON() {
+        return this;
+      },
+    });
+    expect(
+      taggedSerializer.deserialize(
+        taggedSerializer.serialize(selfReturningArray),
+      ),
+    ).toEqual([1, 2]);
   });
 
   it('taggedSerializer で不正な Map エントリ（2要素配列以外）は SyntaxError を投げること', () => {

@@ -300,7 +300,7 @@ export function getAppData() {
 ```ts
 // client: src/lib/gas.ts
 import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
-import { gasSerializer } from '../shared/serializer';
+import { gasSerializer } from '../../shared/serializer';
 import type { ServerScripts } from '../../types/appsscript';
 
 // `serializer` を指定すると `parseJson` は自動的に有効になります
