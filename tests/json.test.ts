@@ -578,8 +578,10 @@ describe('taggedSerializer / createTaggedSerializer', () => {
       taggedSerializer.deserialize(taggedSerializer.serialize(arrayWithToJson)),
     ).toBe('custom-array');
 
+    let selfReturningArrayCalls = 0;
     const selfReturningArray = Object.assign([1, 2], {
       toJSON() {
+        selfReturningArrayCalls++;
         return this;
       },
     });
@@ -588,6 +590,21 @@ describe('taggedSerializer / createTaggedSerializer', () => {
         taggedSerializer.serialize(selfReturningArray),
       ),
     ).toEqual([1, 2]);
+    expect(selfReturningArrayCalls).toBe(1);
+
+    // Array サブクラスの toJSON が this を返しても JSON.stringify で再適用されないこと
+    let subclassToJsonCalls = 0;
+    class CustomArray extends Array<number> {
+      toJSON(): unknown {
+        subclassToJsonCalls++;
+        return subclassToJsonCalls === 1 ? this : 're-invoked';
+      }
+    }
+    const subclassArray = new CustomArray(1, 2);
+    expect(
+      taggedSerializer.deserialize(taggedSerializer.serialize(subclassArray)),
+    ).toEqual([1, 2]);
+    expect(subclassToJsonCalls).toBe(1);
   });
 
   it('taggedSerializer で不正な Map エントリ（2要素配列以外）は SyntaxError を投げること', () => {

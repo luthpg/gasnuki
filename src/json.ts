@@ -466,17 +466,22 @@ const encodeTaggedValue = (
         return { [TAG_KEY]: 'S', v: items };
       }
       if (Array.isArray(value)) {
-        return value.map((item, idx) => {
+        const result: unknown[] = new Array(value.length);
+        for (let idx = 0; idx < value.length; idx++) {
+          if (!(idx in value)) {
+            continue;
+          }
           const itemPath = currentPath ? `${currentPath}[${idx}]` : `[${idx}]`;
           const encoded = encodeTaggedValue(
-            item,
+            value[idx],
             seen,
             options,
             itemPath,
             String(idx),
           );
-          return encoded === undefined ? null : encoded;
-        });
+          result[idx] = encoded === undefined ? null : encoded;
+        }
+        return result;
       }
 
       const unsupportedReason = detectUnsupportedTaggedValue(value);
