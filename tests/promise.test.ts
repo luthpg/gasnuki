@@ -538,4 +538,163 @@ describe('getPromisedServerScripts', () => {
     // @ts-expect-error テストのために型エラーを無視
     expect(typeof gas.otherMethod).toBe('function');
   });
+
+  it('serializer: taggedSerializer 指定時、parseJson未指定でも自動復元され素の文字列は誤変換されないこと', async () => {
+    const { taggedSerializer } = await import('../src/json');
+
+    const encodedPayload = taggedSerializer.serialize({
+      updatedAt: new Date('2025-07-01T00:00:00.000Z'),
+      isoText: '2025-07-01T00:00:00.000Z',
+      tags: new Set(['gas', 'ts']),
+    });
+
+    const mockHandlers: Record<string, (value: any) => void> = {};
+    const makeRunner = (handler: (v: any) => void) => ({
+      withFailureHandler: vi.fn().mockReturnValue({
+        getRichData: () => handler(encodedPayload),
+        getEmployeeCode: () => handler('12345'),
+        getFlagText: () => handler('true'),
+      }),
+    });
+
+    (globalThis as any).google = {
+      script: {
+        run: {
+          withSuccessHandler: vi.fn((handler) => {
+            mockHandlers.last = handler;
+            return makeRunner(handler);
+          }),
+          getRichData: vi.fn(),
+          getEmployeeCode: vi.fn(),
+          getFlagText: vi.fn(),
+        },
+      },
+    };
+
+    type Scripts = {
+      getRichData: () => import('../src/json').JsonString<{
+        updatedAt: Date;
+        isoText: string;
+        tags: Set<string>;
+      }>;
+      getEmployeeCode: () => string;
+      getFlagText: () => string;
+    };
+
+    const gas = getPromisedServerScripts<Scripts>({
+      serializer: taggedSerializer,
+    });
+
+    const rich = await gas.getRichData();
+    expect(rich.updatedAt).toBeInstanceOf(Date);
+    expect(rich.updatedAt.toISOString()).toBe('2025-07-01T00:00:00.000Z');
+    expect(rich.isoText).toBe('2025-07-01T00:00:00.000Z');
+    expect(rich.tags).toBeInstanceOf(Set);
+    expect([...rich.tags]).toEqual(['gas', 'ts']);
+
+    // canParse により素の "12345" や "true" が数値/真偽値へ誤変換されないこと
+    expect(await gas.getEmployeeCode()).toBe('12345');
+    expect(await gas.getFlagText()).toBe('true');
+  });
+
+  it('外部カスタムシリアライザ（superjson風）をserializerに直接渡せること、およびパース失敗時のフォールバック', async () => {
+    const customCodec = {
+      stringify: (v: unknown) => JSON.stringify({ __custom: true, data: v }),
+      parse: (s: string) => {
+        const parsed = JSON.parse(s);
+        if (!parsed?.__custom) {
+          throw new Error('not custom payload');
+        }
+        return parsed.data;
+      },
+    };
+
+    (globalThis as any).google = undefined;
+    type Scripts = {
+      getData: () => import('../src/json').JsonString<{ ok: boolean }>;
+      getPlainText: () => string;
+      getRawMock: () => import('../src/json').JsonString<{ count: number }>;
+    };
+
+    const gas = getPromisedServerScripts<Scripts>({
+      serializer: customCodec,
+      mockupFunctions: {
+        getData: async () =>
+          customCodec.stringify({
+            ok: true,
+          }) as import('../src/json').JsonString<{
+            ok: boolean;
+          }>,
+        getPlainText: async () => 'plain text',
+        // parseJson/serializer有効時はモックから生オブジェクトを直接返しても型安全・動作安全
+        getRawMock: async () => ({ count: 7 }),
+      },
+    });
+
+    expect(await gas.getData()).toEqual({ ok: true });
+    expect(await gas.getPlainText()).toBe('plain text');
+    expect(await gas.getRawMock()).toEqual({ count: 7 });
+  });
+
+  it('serializer 指定時でも parseJson: false を明示するとデシリアライズ無効になること', async () => {
+    const { taggedSerializer } = await import('../src/json');
+    const encoded = taggedSerializer.serialize({ value: 1 });
+
+    (globalThis as any).google = undefined;
+    const gas = getPromisedServerScripts<{
+      getRaw: () => import('../src/json').JsonString<{ value: number }>;
+    }>({
+      serializer: taggedSerializer,
+      parseJson: false,
+      mockupFunctions: {
+        getRaw: async () => encoded,
+      },
+    });
+
+    const raw = await gas.getRaw();
+    expect(raw).toBe(encoded);
+  });
+
+  it('独自 serializer.canParse が例外を投げても実 GAS 経路・モック経路ともに元の文字列を返すこと', async () => {
+    const throwingCanParseCodec = {
+      stringify: (v: unknown) => JSON.stringify(v),
+      parse: (s: string) => JSON.parse(s),
+      canParse: (s: string) => {
+        const parsed = JSON.parse(s);
+        return Boolean(parsed?.__custom);
+      },
+    };
+
+    // モック経路
+    (globalThis as any).google = undefined;
+    const mockGas = getPromisedServerScripts<{
+      getText: () => string;
+    }>({
+      serializer: throwingCanParseCodec,
+      mockupFunctions: {
+        getText: async () => 'plain text',
+      },
+    });
+    expect(await mockGas.getText()).toBe('plain text');
+
+    // 実 GAS 経路（withSuccessHandler 内で例外が未捕捉にならず resolve されること）
+    (globalThis as any).google = {
+      script: {
+        run: {
+          withSuccessHandler: vi.fn((handler: (v: unknown) => void) => ({
+            withFailureHandler: vi.fn().mockReturnValue({
+              getText: () => handler('plain text'),
+            }),
+          })),
+          getText: vi.fn(),
+        },
+      },
+    };
+    const realGas = getPromisedServerScripts<{
+      getText: () => string;
+    }>({
+      serializer: throwingCanParseCodec,
+    });
+    expect(await realGas.getText()).toBe('plain text');
+  });
 });

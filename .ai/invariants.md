@@ -31,7 +31,8 @@
 
 ## 4. セキュリティ・安全性
 
-- `src/json.ts` の `isoDateRegex` など正規表現はバックトラック爆発（ReDoS）を起こさない固定長・線形パターンを維持する。
+- `src/json.ts` の `isoDateRegex` など正規表現はバックトラック爆発（ReDoS）を起こさない固定長・線形パターンを維持し、`dateReviver` では `date.toISOString() === value` で暦日ロールオーバーを防止する。
+- `src/json.ts` の `taggedSerializer` デコード時は `__proto__` 等によるプロトタイプ汚染を防止（`Object.defineProperty` 使用）し、外部シリアライザ連携はコア依存を増やさず `JsonCodec` 経由の BYOS（Bring Your Own Serializer）で提供する。
 - パス解決時は `path.resolve` / `path.relative` とスラッシュ正規化（`replace(/\\/g, '/')`）を用い、Windows 環境でも意図しないディレクトリ外参照を防ぐ。
 - `.env` / `.env.*` / `.npmrc` などの認証情報ファイルはツールで閲覧・編集しない。
 
