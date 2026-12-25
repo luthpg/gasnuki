@@ -820,6 +820,25 @@ export const analyzeRpcBoundaries = (
     modeStack.add(compilerType);
 
     try {
+      // Type parameters: inspect constraint when present (cycle-guarded by modeStack)
+      if (rawType.isTypeParameter()) {
+        const constraint = rawType.getConstraint();
+        if (constraint) {
+          inspectType(
+            constraint,
+            fnInfo,
+            target,
+            valuePath,
+            contextNode,
+            insideJsonString,
+            isTopLevelSoleParam,
+            activeStacks,
+            depth + 1,
+          );
+        }
+        return;
+      }
+
       // Unions and intersections
       if (rawType.isUnion()) {
         for (const member of rawType.getUnionTypes()) {

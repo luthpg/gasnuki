@@ -313,4 +313,45 @@ describe('vite-plugin-gasnuki', () => {
       throwOnError: true,
     });
   });
+
+  it('should preserve previous config and skip regeneration when config reload fails in serve mode', async () => {
+    (loadConfig as Mock).mockResolvedValueOnce({
+      srcDir: 'custom/api',
+      strict: true,
+    });
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteConfig);
+    await plugin.configureServer(mockViteServer);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(1);
+    expect(generateAppsScriptTypes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        srcDir: 'custom/api',
+        strict: true,
+      }),
+    );
+
+    const watcherCallback = (mockViteServer.watcher.on as Mock).mock
+      .calls[0][1];
+
+    // Config edit introduces a syntax error
+    (loadConfig as Mock).mockRejectedValueOnce(new SyntaxError('Broken cfg'));
+    await watcherCallback('change', '/project/root/gasnuki.config.ts');
+    await vi.advanceTimersByTimeAsync(300);
+
+    // Regeneration was skipped on broken config reload
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(1);
+
+    // Subsequent change under previous srcDir still uses preserved config
+    await watcherCallback('change', '/project/root/custom/api/users.ts');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(2);
+    expect(generateAppsScriptTypes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        srcDir: 'custom/api',
+        strict: true,
+      }),
+    );
+  });
 });

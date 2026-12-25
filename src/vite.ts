@@ -96,8 +96,10 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
         const fileName = path.basename(filePath);
         if (fileName.startsWith('gasnuki.config.')) {
           consola.info('[gasnuki] Config file changed, reloading...');
-          await reloadOptions();
-          runGeneration('config change');
+          const reloaded = await reloadOptions({ preserveOnError: true });
+          if (reloaded) {
+            runGeneration('config change');
+          }
           return;
         }
 
@@ -120,11 +122,24 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
 
   return plugin;
 
-  async function reloadOptions() {
-    const fileConfig =
-      isBuildCommand && buildMode !== false
-        ? await loadConfig(projectRoot, { throwOnError: true })
-        : await loadConfig(projectRoot);
+  async function reloadOptions(reloadOpts?: {
+    preserveOnError?: boolean;
+  }): Promise<boolean> {
+    let fileConfig: UserConfig;
+    if (isBuildCommand && buildMode !== false) {
+      fileConfig = await loadConfig(projectRoot, { throwOnError: true });
+    } else if (reloadOpts?.preserveOnError) {
+      try {
+        fileConfig = await loadConfig(projectRoot, { throwOnError: true });
+      } catch {
+        consola.error(
+          '[gasnuki] Keeping previous configuration until config error is fixed.',
+        );
+        return false;
+      }
+    } else {
+      fileConfig = await loadConfig(projectRoot);
+    }
     const { build: _build, ...pluginOptions } = options ?? {};
     const defaultOptions: Omit<GenerateOptions, 'watch' | 'project' | 'check'> =
       {
@@ -137,5 +152,6 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
       ...fileConfig,
       ...pluginOptions,
     };
+    return true;
   }
 }

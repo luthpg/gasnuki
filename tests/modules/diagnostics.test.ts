@@ -616,6 +616,61 @@ export function safeSymbolProp(): BrandedObj {
     expect(diags.some((d) => d.functionName === 'safeSymbolProp')).toBe(false);
   });
 
+  it('型パラメーターの制約型（Date・GAS ホスト型・循環制約）を境界診断すること', () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    addGasStubs(project);
+    project.createSourceFile(
+      '/src/generic-constraints.ts',
+      `
+interface RecursiveBox<T> { next?: T; id: string; }
+export function badDateConstraint<T extends Date>(x: T): void {}
+export function badSheetConstraint<T extends GoogleAppsScript.Spreadsheet.Sheet>(s: T): T {
+  return s;
+}
+export function safeUnconstrained<T>(x: T): T {
+  return x;
+}
+export function safePrimitiveConstraint<T extends string>(x: T): T {
+  return x;
+}
+export function safeRecursiveConstraint<T extends RecursiveBox<T>>(box: T): T {
+  return box;
+}
+`,
+    );
+
+    const diags = analyzeRpcBoundaries(collectPublicFunctions(project), {
+      projectPath: '/',
+      strict: true,
+    });
+
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badDateConstraint' &&
+          d.ruleId === 'unserialized-type' &&
+          d.severity === 'error',
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badSheetConstraint' &&
+          d.ruleId === 'gas-native-object' &&
+          d.severity === 'error',
+      ),
+    ).toBe(true);
+    expect(diags.some((d) => d.functionName === 'safeUnconstrained')).toBe(
+      false,
+    );
+    expect(
+      diags.some((d) => d.functionName === 'safePrimitiveConstraint'),
+    ).toBe(false);
+    expect(
+      diags.some((d) => d.functionName === 'safeRecursiveConstraint'),
+    ).toBe(false);
+  });
+
   it('implicit-any-boundary はオプトイン時のみ検出し、strict 時は error になること', () => {
     const project = new Project({ useInMemoryFileSystem: true });
     addGasStubs(project);

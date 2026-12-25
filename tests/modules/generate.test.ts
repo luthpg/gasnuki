@@ -3575,6 +3575,39 @@ export function identityDate<
     );
   });
 
+  it('型パラメーターの制約・既定型に含まれる import() 型および文字列リテラルを破壊しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/node_modules/dto-package/index.d.ts',
+      'export interface Payload { id: string; }',
+    );
+    project.createSourceFile(
+      '/src/tp-import.ts',
+      `
+export function ping<
+  T extends import("dto-package").Payload = import("dto-package").Payload,
+  L extends 'import("dto-package").Payload' = 'import("dto-package").Payload',
+>(label: L): void {}
+`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    vi.clearAllMocks();
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+    expect(writtenContent).toContain(
+      'T extends import("dto-package").Payload = import("dto-package").Payload',
+    );
+    expect(writtenContent).toContain(
+      'L extends \'import("dto-package").Payload\' = \'import("dto-package").Payload\'',
+    );
+  });
+
   it('check: true 単体では境界診断警告があっても差分がなければ成功し、--strict 併用時は失敗すること', async () => {
     const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
     const { consola } = await import('consola');

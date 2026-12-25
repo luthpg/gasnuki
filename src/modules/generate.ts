@@ -412,7 +412,7 @@ const formatTypeParameter = (tp: TypeParameterDeclaration): string => {
     replacements.push({
       start: constraint.getStart() - tpStart,
       end: constraint.getEnd() - tpStart,
-      value: cleanType(constraint.getText()),
+      value: normalizeGasDateTypeText(constraint.getText()),
     });
   }
   const defaultNode = tp.getDefault();
@@ -420,7 +420,7 @@ const formatTypeParameter = (tp: TypeParameterDeclaration): string => {
     replacements.push({
       start: defaultNode.getStart() - tpStart,
       end: defaultNode.getEnd() - tpStart,
-      value: cleanType(defaultNode.getText()),
+      value: normalizeGasDateTypeText(defaultNode.getText()),
     });
   }
   if (replacements.length === 0) {
