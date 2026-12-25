@@ -214,4 +214,24 @@ describe('loadConfig', () => {
     expect(config.srcDir).toBe(absSrc);
     expect(config.outDir).toBe(absOut);
   });
+
+  it('throwOnError: true 指定時は設定ファイル評価失敗で例外を再スローする', async () => {
+    const { existsSync } = await import('node:fs');
+    const { createJiti } = await import('jiti');
+    const { consola } = await import('consola');
+
+    (existsSync as any).mockReturnValueOnce(true);
+    const importMock = vi.fn(() => {
+      throw new SyntaxError('Unexpected token');
+    });
+    (createJiti as any).mockReturnValue({ import: importMock });
+
+    await expect(
+      loadConfig('/project', { throwOnError: true }),
+    ).rejects.toThrow('Unexpected token');
+    expect(consola.error).toHaveBeenCalledWith(
+      'Error loading gasnuki.config.ts:',
+      expect.any(SyntaxError),
+    );
+  });
 });

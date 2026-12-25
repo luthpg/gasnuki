@@ -8,7 +8,6 @@ import {
   type Mock,
   vi,
 } from 'vitest';
-import type { GenerateOptions } from '../src';
 import { loadConfig } from '../src/modules/config';
 
 // Import the functions to be mocked
@@ -46,12 +45,18 @@ describe('vite-plugin-gasnuki', () => {
     vi.useRealTimers();
   });
 
-  const getPlugin = (options?: Partial<GenerateOptions>) => {
+  const getPlugin = (options?: import('../src/vite').GasnukiViteOptions) => {
     return gasnuki(options) as any; // Use 'as any' to access internal properties for testing
   };
 
   const mockViteConfig = {
     root: '/project/root',
+    command: 'serve',
+  } as unknown as ResolvedConfig;
+
+  const mockViteBuildConfig = {
+    root: '/project/root',
+    command: 'build',
   } as unknown as ResolvedConfig;
 
   const mockViteServer = {
@@ -60,10 +65,13 @@ describe('vite-plugin-gasnuki', () => {
     },
   } as unknown as ViteDevServer;
 
-  it('should have the correct name and apply property', () => {
+  it('should have the correct name and default apply behavior (serve + build)', () => {
     const plugin = getPlugin();
     expect(plugin.name).toBe('vite-plugin-gasnuki');
-    expect(plugin.apply).toBe('serve');
+    expect(plugin.apply).toBeUndefined();
+
+    const serveOnlyPlugin = getPlugin({ build: false });
+    expect(serveOnlyPlugin.apply).toBe('serve');
   });
 
   it('should call generator with default options', async () => {
@@ -242,5 +250,108 @@ describe('vite-plugin-gasnuki', () => {
 
     await vi.advanceTimersByTimeAsync(300);
     expect(generateAppsScriptTypes).toHaveBeenCalled();
+  });
+
+  it('should run generateAppsScriptTypes in buildStart when command is build (default)', async () => {
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteBuildConfig);
+    await plugin.buildStart();
+
+    expect(generateAppsScriptTypes).toHaveBeenCalledWith({
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      project: '/project/root',
+      check: false,
+      quiet: true,
+    });
+  });
+
+  it('should not run buildStart when command is serve', async () => {
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteConfig);
+    await plugin.buildStart();
+
+    expect(generateAppsScriptTypes).not.toHaveBeenCalled();
+  });
+
+  it('should run check mode and rethrow error when build is "check"', async () => {
+    const plugin = getPlugin({ build: 'check' });
+    (generateAppsScriptTypes as Mock).mockRejectedValueOnce(
+      new Error('Out of date'),
+    );
+
+    await plugin.configResolved(mockViteBuildConfig);
+    await expect(plugin.buildStart()).rejects.toThrow('Out of date');
+    expect(generateAppsScriptTypes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        project: '/project/root',
+        check: true,
+        quiet: true,
+      }),
+    );
+  });
+
+  it('should skip buildStart when build is false', async () => {
+    const plugin = getPlugin({ build: false });
+    await plugin.configResolved(mockViteBuildConfig);
+    await plugin.buildStart();
+
+    expect(generateAppsScriptTypes).not.toHaveBeenCalled();
+  });
+
+  it('should fail vite build when config file evaluation fails', async () => {
+    const plugin = getPlugin({ build: 'check' });
+    (loadConfig as Mock).mockRejectedValueOnce(
+      new Error('Config syntax error'),
+    );
+
+    await expect(plugin.configResolved(mockViteBuildConfig)).rejects.toThrow(
+      'Config syntax error',
+    );
+    expect(loadConfig).toHaveBeenCalledWith('/project/root', {
+      throwOnError: true,
+    });
+  });
+
+  it('should preserve previous config and skip regeneration when config reload fails in serve mode', async () => {
+    (loadConfig as Mock).mockResolvedValueOnce({
+      srcDir: 'custom/api',
+      strict: true,
+    });
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteConfig);
+    await plugin.configureServer(mockViteServer);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(1);
+    expect(generateAppsScriptTypes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        srcDir: 'custom/api',
+        strict: true,
+      }),
+    );
+
+    const watcherCallback = (mockViteServer.watcher.on as Mock).mock
+      .calls[0][1];
+
+    // Config edit introduces a syntax error
+    (loadConfig as Mock).mockRejectedValueOnce(new SyntaxError('Broken cfg'));
+    await watcherCallback('change', '/project/root/gasnuki.config.ts');
+    await vi.advanceTimersByTimeAsync(300);
+
+    // Regeneration was skipped on broken config reload
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(1);
+
+    // Subsequent change under previous srcDir still uses preserved config
+    await watcherCallback('change', '/project/root/custom/api/users.ts');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(2);
+    expect(generateAppsScriptTypes).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        srcDir: 'custom/api',
+        strict: true,
+      }),
+    );
   });
 });

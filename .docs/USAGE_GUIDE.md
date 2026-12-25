@@ -333,11 +333,34 @@ export default defineConfig({
 
 #### Vite プラグインの特徴
 
-- **`serve` モード専用:** `apply: 'serve'` が設定されており、`vite build` 時には動作しません
+- **`serve` / `build` 両対応（既定）:** `vite dev` では 300ms デバウンス付き監視、`vite build` では `buildStart` で 1 回だけ型生成を実行します（`build: 'check'` で差分検証、`build: false` で `serve` 専用）。
 - **デバウンス機構（300ms）:** 複数ファイルの連続保存でも、型生成は最後の変更から 300ms 後に 1 回だけ実行
 - **設定ファイルのホットリロード:** `gasnuki.config.ts` の変更も自動検知し、設定を再読み込み
 
-### 3.5 設定ファイル (`gasnuki.config.ts`) による一元管理
+### 3.5 静的 RPC 境界診断 & RPC ディレクトリ限定運用
+
+`gasnuki` は型生成と同時に公開サーバー関数を静的検査し、`GoogleAppsScript.*` ホストオブジェクトや未シリアライズの `Date`（`GoogleAppsScript.Base.Date` を含む）・`Map`・`Set`・`BigInt`、`async` 関数、不正な `HTMLFormElement` 利用を警告します。なお、非標準の `GoogleAppsScript.Base.Date` はクライアント向け `appsscript.ts` 出力時に標準 `Date` へ自動正規化されます。
+
+- **診断対象を `./server/api` 等に絞る推奨構成:** バッチ処理やカスタムトリガー等の非 RPC サーバー関数を同じプロジェクトに置く場合、`srcDir: './server/api'` のようにフロント向け RPC エントリポイント用ディレクトリのみを指定することで、全関数を「フロント向け / `*_` / シンプルトリガー」の 3 種だけに制限せずに運用できます。
+- **CI での利用:** `gasnuki --check` で出力ファイルの最新性のみを検証（差分があれば終了コード `1`）、`gasnuki --check --strict` で境界診断違反もエラー終了にします。
+
+```ts
+// gasnuki.config.ts
+import { defineConfig } from '@ciderjs/gasnuki';
+
+export default defineConfig({
+  srcDir: './server/api',
+  diagnostics: {
+    level: 'warn', // 'off' | 'warn' | 'error'
+    serializer: 'tagged', // 'plain'（既定） | 'tagged' | 'custom'
+    rules: {
+      'implicit-any-boundary': 'warn', // オプトインで any 境界も検出可能
+    },
+  },
+});
+```
+
+### 3.6 設定ファイル (`gasnuki.config.ts`) による一元管理
 
 **💡 なぜ効率的か:** CLI オプションや Vite プラグインオプションを個別に管理する代わりに、設定ファイルで一元管理できます。`defineConfig` ヘルパーを使えば型安全に記述できます。
 
@@ -505,7 +528,7 @@ interface GenerateOptions {
 
 ```ts
 // gasnuki.config.ts で使用する設定型
-type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
+type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check'>>;
 ```
 
 #### `defineConfig(config: UserConfig): UserConfig`
@@ -514,9 +537,9 @@ type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
 
 ### `@ciderjs/gasnuki/vite`
 
-#### `gasnuki(options?: UserConfig): Plugin`
+#### `gasnuki(options?: GasnukiViteOptions): Plugin`
 
-Vite プラグインファクトリ関数。`serve` モードでのみ動作し、GAS ソースファイルの変更を監視して型定義を自動再生成します。
+Vite プラグインファクトリ関数。`serve` モードでは GAS ソースファイルの変更を監視して型定義を自動再生成し、既定（`build: true` / `'generate'`）では `vite build` の `buildStart` でも型定義を生成します。`build: 'check'` を指定するとビルド時に最新性チェックを実行し、差分や境界エラーがあればビルドを失敗させます。`build: false` の場合のみ `apply: 'serve'`（開発サーバー専用）になります。
 
 ---
 
@@ -576,17 +599,20 @@ Error: Method nonExistentMethod not found in AppsScript.
 - **`undefined` プロパティ:** `JSON.stringify` の仕様どおり除外されます
 - **`NaN`, `Infinity`:** `null` に変換されます
 
-### 🚨 5.7 Vite プラグインは `serve` モード専用
+### 🚨 5.7 Vite プラグインの `vite build` 時の挙動（`build` オプション）
 
-`gasnuki()` Vite プラグインは `apply: 'serve'` が設定されているため、`vite build` 時には動作しません。ビルド前に型を生成する場合は、CLI コマンドを使用してください。
+`gasnuki()` Vite プラグインは既定（`build: true` / `'generate'`）で `vite build` の `buildStart` フックでも型定義を生成します。`serve` モード専用にしたい場合のみ `build: false` を指定してください。CI 等でビルド時にファイル書き換えを行わず最新性だけ検証したい場合は `build: 'check'` を使用します。
 
-```jsonc
-{
-  "scripts": {
-    "prebuild": "gasnuki",
-    "build": "vite build"
-  }
-}
+```ts
+// vite.config.ts
+export default defineConfig({
+  plugins: [
+    // build: true (既定) -> vite build 時に型生成を実行
+    // build: 'check'     -> vite build 時に差分検証のみ実行（不整合ならビルド失敗）
+    // build: false       -> apply: 'serve'（開発サーバー専用）
+    gasnuki({ build: 'check' }),
+  ],
+});
 ```
 
 ### 🚨 5.8 キャッシュにより型が再生成されない場合

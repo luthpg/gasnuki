@@ -1,9 +1,22 @@
 import * as path from 'node:path';
 import * as chokidar from 'chokidar';
 import { consola } from 'consola';
+import {
+  type DiagnosticsOption,
+  GasnukiValidationError,
+} from './modules/diagnostics';
 import { generateAppsScriptTypes } from './modules/generate';
 
 export { defineConfig, type UserConfig } from './modules/config';
+export {
+  type DiagnosticRuleId,
+  type DiagnosticSerializerKind,
+  type DiagnosticSeverity,
+  type DiagnosticsConfig,
+  type DiagnosticsOption,
+  GasnukiValidationError,
+  type RpcDiagnostic,
+} from './modules/diagnostics';
 
 export interface GenerateOptions {
   project: string;
@@ -12,6 +25,9 @@ export interface GenerateOptions {
   outputFile: string;
   watch: boolean;
   cache?: boolean;
+  diagnostics?: DiagnosticsOption;
+  strict?: boolean;
+  check?: boolean;
 }
 
 export const generateTypes = async ({
@@ -21,15 +37,30 @@ export const generateTypes = async ({
   outputFile,
   watch,
   cache,
+  diagnostics,
+  strict,
+  check,
 }: GenerateOptions) => {
+  if (watch && check) {
+    consola.error("Options '--watch' and '--check' cannot be used together.");
+    process.exit(1);
+    return;
+  }
+
   if (cache === false) {
     consola.info('Generation cache is disabled');
   }
 
+  let hasValidationError = false;
+
   const runGeneration = async (triggeredBy?: string) => {
     const reason = triggeredBy ? ` (${triggeredBy})` : '';
     if (!watch) {
-      consola.info(`Generating AppsScript types${reason}...`);
+      consola.info(
+        check
+          ? `Checking AppsScript types${reason}...`
+          : `Generating AppsScript types${reason}...`,
+      );
     }
     try {
       await generateAppsScriptTypes({
@@ -38,15 +69,27 @@ export const generateTypes = async ({
         outDir,
         outputFile,
         cache,
+        diagnostics,
+        strict,
+        check,
         quiet: watch,
       });
       if (watch) {
         consola.success(`Generated AppsScript types${reason}.`);
       } else {
-        consola.info('Type generation complete.');
+        consola.info(
+          check ? 'Type check complete.' : 'Type generation complete.',
+        );
       }
     } catch (e) {
+      if (e instanceof GasnukiValidationError) {
+        hasValidationError = true;
+        return;
+      }
       consola.error(`Type generation failed: ${(e as Error).message}`, e);
+      if (check) {
+        hasValidationError = true;
+      }
     }
   };
 
@@ -86,6 +129,6 @@ export const generateTypes = async ({
       });
     }
   } else {
-    process.exit(0);
+    process.exit(hasValidationError ? 1 : 0);
   }
 };

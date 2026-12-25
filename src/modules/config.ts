@@ -6,9 +6,11 @@ import type { GenerateOptions } from '..';
 
 /**
  * User-defined configuration for gasnuki.
- * `project` and `watch` options are excluded as they are runtime flags.
+ * `project`, `watch`, and `check` options are excluded as they are runtime flags.
  */
-export type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
+export type UserConfig = Partial<
+  Omit<GenerateOptions, 'watch' | 'project' | 'check'>
+>;
 
 /**
  * A helper function to define the gasnuki configuration with type safety.
@@ -19,13 +21,26 @@ export function defineConfig(config: UserConfig): UserConfig {
   return config;
 }
 
+export interface LoadConfigOptions {
+  /**
+   * When true, rethrows errors raised while evaluating an existing config file
+   * instead of falling back to `{}`.
+   * @default false
+   */
+  throwOnError?: boolean;
+}
+
 /**
  * Loads the gasnuki configuration file from the project root.
  * It looks for `gasnuki.config.[ts|js|mjs|cjs]` files.
  * @param projectRoot The root directory of the project.
+ * @param options Optional loading behavior flags.
  * @returns A promise that resolves to the user configuration object.
  */
-export async function loadConfig(projectRoot: string): Promise<UserConfig> {
+export async function loadConfig(
+  projectRoot: string,
+  options?: LoadConfigOptions,
+): Promise<UserConfig> {
   const configFileExtensions = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
 
   let foundConfigPath: string | undefined;
@@ -60,6 +75,9 @@ export async function loadConfig(projectRoot: string): Promise<UserConfig> {
     return configModule;
   } catch (error) {
     consola.error(`Error loading ${foundConfigFileName}:`, error);
+    if (options?.throwOnError) {
+      throw error;
+    }
     return {};
   }
 }

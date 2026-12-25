@@ -15,14 +15,45 @@ import {
   SyntaxKind,
   type Type,
   type TypeAliasDeclaration,
+  type TypeParameterDeclaration,
   ts,
   type VariableDeclaration,
 } from 'ts-morph';
 import type { GenerateOptions } from '..';
 import { text as clientsideText } from './clientside.json';
+import {
+  analyzeRpcBoundaries,
+  type DiagnosticsOption,
+  formatRpcDiagnostic,
+  GasnukiValidationError,
+  normalizeGasDateTypeText,
+  type PublicFunctionInfo,
+  type RpcDiagnostic,
+  resolveDiagnosticsConfig,
+} from './diagnostics';
 
-// Module-level cache to store hashes
-const generationCache = new Map<string, string>();
+// Module-level cache to store hashes and last diagnostics
+const generationCache = new Map<
+  string,
+  { hash: string; diagnosticsKey: string; diagnostics: RpcDiagnostic[] }
+>();
+
+const emitDiagnostics = (
+  diagnostics: readonly RpcDiagnostic[],
+  projectPath: string,
+): number => {
+  let errorCount = 0;
+  for (const diag of diagnostics) {
+    const formatted = formatRpcDiagnostic(diag, projectPath);
+    if (diag.severity === 'error') {
+      errorCount++;
+      consola.error(formatted);
+    } else {
+      consola.warn?.(formatted);
+    }
+  }
+  return errorCount;
+};
 
 /**
  * Computes a hash of the source files' content and paths.
@@ -339,11 +370,13 @@ const findValueDeclaration = (symbol: MorphSymbol): Node | undefined =>
     .getDeclarations()
     .find((d) => ALLOWED_VALUE_DECLARATION_KINDS.includes(d.getKind()));
 
-// Helper to strip import("...") from types
+// Helper to strip import("...") from types and normalize non-standard GAS Date
 const cleanType = (t: string) =>
-  t
-    .replace(/import\(".*?"\)\.default\./g, '')
-    .replace(/import\(".*?"\)\./g, '');
+  normalizeGasDateTypeText(
+    t
+      .replace(/import\(".*?"\)\.default\./g, '')
+      .replace(/import\(".*?"\)\./g, ''),
+  );
 
 const simplifyType = (type: Type, node: Node): string | null => {
   const aliasSymbol = type.getAliasSymbol();
@@ -370,6 +403,40 @@ const simplifyType = (type: Type, node: Node): string | null => {
   return null;
 };
 
+const formatTypeParameter = (tp: TypeParameterDeclaration): string => {
+  const raw = tp.getText();
+  const tpStart = tp.getStart();
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+  const constraint = tp.getConstraint();
+  if (constraint) {
+    replacements.push({
+      start: constraint.getStart() - tpStart,
+      end: constraint.getEnd() - tpStart,
+      value: normalizeGasDateTypeText(constraint.getText()),
+    });
+  }
+  const defaultNode = tp.getDefault();
+  if (defaultNode) {
+    replacements.push({
+      start: defaultNode.getStart() - tpStart,
+      end: defaultNode.getEnd() - tpStart,
+      value: normalizeGasDateTypeText(defaultNode.getText()),
+    });
+  }
+  if (replacements.length === 0) {
+    return raw;
+  }
+  replacements.sort((a, b) => a.start - b.start);
+  let out = '';
+  let last = 0;
+  for (const rep of replacements) {
+    out += raw.slice(last, rep.start) + rep.value;
+    last = rep.end;
+  }
+  out += raw.slice(last);
+  return out;
+};
+
 const getInterfaceMethodDefinition_ = (
   name: string,
   node: FunctionDeclaration | ArrowFunction | FunctionExpression,
@@ -377,10 +444,10 @@ const getInterfaceMethodDefinition_ = (
   const typeParameters = node.getTypeParameters?.() ?? [];
   const typeParamsString =
     typeParameters.length > 0
-      ? `<${typeParameters.map((tp) => tp.getText()).join(', ')}>`
+      ? `<${typeParameters.map(formatTypeParameter).join(', ')}>`
       : '';
 
-  const parameters = node
+  const cleanedParameters = node
     .getParameters()
     .map((param) => {
       const paramName = param.getName();
@@ -395,7 +462,7 @@ const getInterfaceMethodDefinition_ = (
       }
 
       const questionToken = param.hasQuestionToken() ? '?' : '';
-      return `${paramName}${questionToken}: ${type}`;
+      return `${paramName}${questionToken}: ${cleanType(type)}`;
     })
     .join(', ');
 
@@ -436,12 +503,6 @@ const getInterfaceMethodDefinition_ = (
   }
 
   const cleanedReturnType = cleanType(returnType);
-  const cleanedParameters = parameters.replace(
-    /:\s*([^,;)]+)/g,
-    (_match, p1) => {
-      return `: ${cleanType(p1)}`;
-    },
-  );
 
   return `${jsDocString}${name}${typeParamsString}(${cleanedParameters}): ${cleanedReturnType};`;
 };
@@ -621,14 +682,23 @@ export const generateAppsScriptTypes = async ({
   projectInstance,
   cache = true, // Default to true
   quiet,
+  diagnostics,
+  strict = false,
+  check = false,
 }: Omit<GenerateOptions, 'watch'> & {
   projectInstance?: Project;
   cache?: boolean;
   quiet?: boolean;
+  diagnostics?: DiagnosticsOption;
+  strict?: boolean;
+  check?: boolean;
 }) => {
   const absoluteSrcDir = path.resolve(projectPath, srcDir);
   const absoluteOutDir = path.resolve(projectPath, outDir);
   const absoluteOutputFile = path.resolve(absoluteOutDir, outputFile);
+  const diagnosticsKey = JSON.stringify(
+    resolveDiagnosticsConfig(diagnostics, strict),
+  );
 
   if (!quiet) {
     consola.info('Starting AppsScript type generation with gasnuki...');
@@ -661,15 +731,27 @@ export const generateAppsScriptTypes = async ({
     consola.info(`Found ${sourceFiles.length} source file(s).`);
   }
 
-  if (cache) {
-    const currentHash = computeSourceHash(sourceFiles);
-    // Cache key based on output file absolute path
-    const cacheKey = absoluteOutputFile;
+  const currentHash = cache || check ? computeSourceHash(sourceFiles) : '';
+  const cacheKey = absoluteOutputFile;
 
+  if (cache && !check) {
+    const cached = generationCache.get(cacheKey);
     if (
-      generationCache.get(cacheKey) === currentHash &&
+      cached &&
+      cached.hash === currentHash &&
+      cached.diagnosticsKey === diagnosticsKey &&
       fs.existsSync(absoluteOutputFile)
     ) {
+      const cachedErrorCount = emitDiagnostics(cached.diagnostics, projectPath);
+      if (cachedErrorCount > 0) {
+        consola.error(
+          `[gasnuki] RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+        );
+        throw new GasnukiValidationError(
+          `RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+          'diagnostics',
+        );
+      }
       if (!quiet) {
         consola.success(
           `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
@@ -677,9 +759,6 @@ export const generateAppsScriptTypes = async ({
       }
       return;
     }
-
-    // Update cache after successful check (but write happens at end)
-    // We'll set it at the end of function
   }
 
   const methodDefinitions: string[] = [];
@@ -695,6 +774,7 @@ export const generateAppsScriptTypes = async ({
     | ArrowFunction
     | FunctionExpression
   )[] = [];
+  const publicFunctions: PublicFunctionInfo[] = [];
 
   const ensureTrailingSlash = (p: string): string =>
     p.endsWith('/') ? p : `${p}/`;
@@ -916,6 +996,11 @@ export const generateAppsScriptTypes = async ({
         exportedDeclarationNames.add(name);
         methodDefinitions.push(getInterfaceMethodDefinition_(name, func));
         exportedFunctions.push(func);
+        publicFunctions.push({
+          name,
+          node: func,
+          declarationNode: func,
+        });
       }
     }
     for (const varStmt of sourceFile.getVariableStatements()) {
@@ -934,6 +1019,11 @@ export const generateAppsScriptTypes = async ({
           exportedDeclarationNames.add(name);
           methodDefinitions.push(getInterfaceMethodDefinition_(name, funcExpr));
           exportedFunctions.push(funcExpr);
+          publicFunctions.push({
+            name,
+            node: funcExpr,
+            declarationNode: varDecl,
+          });
         }
       }
     }
@@ -1851,13 +1941,6 @@ export const generateAppsScriptTypes = async ({
   }
 
   // 4. Assemble the output file content
-  if (!fs.existsSync(absoluteOutDir)) {
-    fs.mkdirSync(absoluteOutDir, { recursive: true });
-    if (!quiet) {
-      consola.info(`Created output directory: ${absoluteOutDir}`);
-    }
-  }
-
   const generatorName = 'gasnuki';
   let outputContent = `// Auto-generated by ${generatorName}\n// Do NOT edit this file manually.\n\n`;
 
@@ -1866,7 +1949,9 @@ export const generateAppsScriptTypes = async ({
 
   // Add inlined internal type definitions
   if (inlineDefinitions.size > 0) {
-    bodyContent += `${[...inlineDefinitions.values()].join('\n\n')}\n\n`;
+    bodyContent += `${[...inlineDefinitions.values()]
+      .map(normalizeGasDateTypeText)
+      .join('\n\n')}\n\n`;
   }
 
   // Add exported types from within srcDir
@@ -1876,7 +1961,7 @@ export const generateAppsScriptTypes = async ({
         d.getKind() === SyntaxKind.InterfaceDeclaration ||
         d.getKind() === SyntaxKind.TypeAliasDeclaration,
     )
-    .map((decl) => decl.getText());
+    .map((decl) => normalizeGasDateTypeText(decl.getText()));
 
   if (exportedTypeDefinitions.length > 0) {
     bodyContent += `${exportedTypeDefinitions.join('\n\n')}\n\n`;
@@ -1893,20 +1978,8 @@ export const generateAppsScriptTypes = async ({
       )
       .join('\n\n');
     bodyContent += `export type ServerScripts = {\n${formattedMethods}\n}\n`;
-    if (!quiet) {
-      consola.info(
-        `Interface 'ServerScript' type definitions written to ${absoluteOutputFile} (${methodDefinitions.length} function(s), ${
-          exportedTypeDefinitions.length + inlineDefinitions.size
-        } type(s)).`,
-      );
-    }
   } else {
     bodyContent += 'export type ServerScripts = {}\n';
-    if (!quiet) {
-      consola.info(
-        `Interface 'ServerScript' type definitions written to ${absoluteOutputFile} (no functions found).`,
-      );
-    }
   }
 
   // Add client-side helper types
@@ -2028,15 +2101,92 @@ export const generateAppsScriptTypes = async ({
 
   outputContent += bodyContent;
 
-  // 5. Write the final content to the output file
-  fs.writeFileSync(absoluteOutputFile, outputContent);
+  // 5. Run static RPC boundary diagnostics (always emits warnings even when quiet: true)
+  const boundaryDiagnostics = analyzeRpcBoundaries(publicFunctions, {
+    projectPath,
+    diagnostics,
+    strict,
+  });
+  const diagnosticErrorCount = emitDiagnostics(
+    boundaryDiagnostics,
+    projectPath,
+  );
 
-  if (cache) {
-    // Re-compute hash to be safe (or pass from above if immutable)
-    // Since sourceFiles shouldn't have changed during generation, we can re-compute or store.
-    // For simplicity and correctness, let's re-compute or capture above.
-    // Actually, capturing above is better.
-    const currentHash = computeSourceHash(sourceFiles);
-    generationCache.set(absoluteOutputFile, currentHash);
+  let checkFailed = false;
+  if (check) {
+    // Verify existing file without modifying disk or cache
+    const normalizeEol = (s: string) => s.replace(/\r\n/g, '\n');
+    if (!fs.existsSync(absoluteOutputFile)) {
+      consola.error(
+        `[gasnuki] Check failed: Output file '${absoluteOutputFile}' does not exist. Run 'gasnuki' to generate it.`,
+      );
+      checkFailed = true;
+    } else {
+      const existingContent = fs.readFileSync(absoluteOutputFile, 'utf-8');
+      if (normalizeEol(existingContent) !== normalizeEol(outputContent)) {
+        consola.error(
+          `[gasnuki] Check failed: '${absoluteOutputFile}' is out of date. Run 'gasnuki' to update it.`,
+        );
+        checkFailed = true;
+      } else if (!quiet) {
+        consola.success(
+          `[gasnuki] Check passed: '${absoluteOutputFile}' is up to date.`,
+        );
+      }
+    }
+  } else if (diagnosticErrorCount === 0) {
+    if (!fs.existsSync(absoluteOutDir)) {
+      fs.mkdirSync(absoluteOutDir, { recursive: true });
+      if (!quiet) {
+        consola.info(`Created output directory: ${absoluteOutDir}`);
+      }
+    }
+
+    // Write the final content to the output file
+    fs.writeFileSync(absoluteOutputFile, outputContent);
+
+    if (!quiet) {
+      if (methodDefinitions.length > 0) {
+        consola.info(
+          `Interface 'ServerScript' type definitions written to ${absoluteOutputFile} (${methodDefinitions.length} function(s), ${
+            exportedTypeDefinitions.length + inlineDefinitions.size
+          } type(s)).`,
+        );
+      } else {
+        consola.info(
+          `Interface 'ServerScript' type definitions written to ${absoluteOutputFile} (no functions found).`,
+        );
+      }
+    }
+
+    if (cache) {
+      generationCache.set(cacheKey, {
+        hash: currentHash,
+        diagnosticsKey,
+        diagnostics: boundaryDiagnostics,
+      });
+    }
+  }
+
+  if (diagnosticErrorCount > 0) {
+    consola.error(
+      `[gasnuki] RPC boundary diagnostics failed with ${diagnosticErrorCount} error(s).`,
+    );
+  }
+
+  if (checkFailed || diagnosticErrorCount > 0) {
+    const kind =
+      checkFailed && diagnosticErrorCount > 0
+        ? 'both'
+        : checkFailed
+          ? 'check'
+          : 'diagnostics';
+    const message =
+      kind === 'both'
+        ? `Check failed and RPC boundary diagnostics reported ${diagnosticErrorCount} error(s).`
+        : kind === 'check'
+          ? `Generated type file '${absoluteOutputFile}' is missing or out of date.`
+          : `RPC boundary diagnostics failed with ${diagnosticErrorCount} error(s).`;
+    throw new GasnukiValidationError(message, kind);
   }
 };

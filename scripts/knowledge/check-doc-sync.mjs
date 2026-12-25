@@ -39,6 +39,7 @@ const RULES = [
     name: 'Core Type Generator',
     match: (file) =>
       file === 'src/modules/generate.ts' ||
+      file === 'src/modules/diagnostics.ts' ||
       file === '.bin/typedef/clientside.d.ts' ||
       file === '.bin/generate.ts',
     required: [],
