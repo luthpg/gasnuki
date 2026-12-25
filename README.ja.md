@@ -264,6 +264,45 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 // export const serializer = createSerializer(superjson);
 ```
 
+### 静的 RPC 境界診断 & CI 最新性検証（`--check` / `--strict`）
+
+`gasnuki` は型生成と同時に公開サーバー関数のシグネチャを検査し、`google.script.run` 固有の落とし穴（`GoogleAppsScript.*` ホストオブジェクト `Sheet`/`Range`/`Blob` 等、未シリアライズの `Date`/`Map`/`Set`/`BigInt`、`JsonString<T>` 内の欠落型、`Promise` を返す `async` 関数、不正な `HTMLFormElement` 引数／戻り値）を警告します。また、`@types/google-apps-script` の非標準 `GoogleAppsScript.Base.Date` は `Date` 同等として診断し、生成するクライアント向け型定義では標準 `Date` へ自動正規化します。
+
+```bash
+# 境界診断違反をエラー（終了コード 1）として扱う
+npx @ciderjs/gasnuki --strict
+
+# CI 用: ファイルを書き換えずに生成結果の最新性のみ検証する
+npx @ciderjs/gasnuki --check
+
+# CI 用: 最新性差分と境界診断違反の両方で失敗させる
+npx @ciderjs/gasnuki --check --strict
+
+# 診断を無効化する場合
+npx @ciderjs/gasnuki --no-diagnostics
+```
+
+#### RPC 公開ディレクトリのみを検査対象に絞る運用例
+
+すべてのサーバー関数を「フロント向け / `*_` プライベート / シンプルトリガー」の 3 種だけに限定しなくても、`srcDir` を `./server/api` のようなフロント向け RPC 専用ディレクトリに絞ることで、バッチ処理やカスタムトリガー用関数を `server/` に分離したまま安全に運用できます。
+
+```ts
+// gasnuki.config.ts
+import { defineConfig } from '@ciderjs/gasnuki';
+
+export default defineConfig({
+  srcDir: './server/api',
+  diagnostics: {
+    level: 'warn', // 'off' | 'warn' | 'error'
+    serializer: 'tagged', // 'plain'（既定） | 'tagged' | 'custom'
+  },
+});
+```
+
+### Vite プラグインの `build` 連携
+
+`@ciderjs/gasnuki/vite` はデフォルトで `vite dev`（監視）と `vite build`（`buildStart` で 1 回生成）の両方で動作します。`build: true | 'generate' | 'check' | false` で挙動を切り替えられます（`build: false` で `serve` 専用）。
+
 ## コントリビュート
 
 バグ報告やプルリクエストは歓迎します。

@@ -8,13 +8,14 @@
 |---|---|---|---|---|
 | `bin: gasnuki` | `src/cli.ts` → `src/modules/cli.ts` | Node.js `>=22.12.0` | `commander`, `jiti`, `chokidar`, `consola`, `ts-morph` | CLI 引数解析・設定読込・型生成実行 |
 | `.` | `src/index.ts` | Node.js `>=22.12.0` | `chokidar`, `consola`, `jiti`, `ts-morph` | `generateTypes`, `defineConfig`, 型定義 |
-| `./vite` | `src/vite.ts` | Node.js（Vite `serve` 専用） | `consola`, `jiti`, `ts-morph`（`vite` は optional peer） | Vite dev サーバー監視・デバウンス型再生成 |
+| `./vite` | `src/vite.ts` | Node.js（Vite `serve` / `build`） | `consola`, `jiti`, `ts-morph`（`vite` は optional peer） | Vite dev 監視・`buildStart` 型生成/検証 |
 | `./promise` | `src/promise.ts` | Browser / GAS Client | **ゼロ依存**（`./json` のみ参照） | `google.script.run` の Promise / Mock ラッパー |
 | `./json` | `src/json.ts` | Browser / GAS Client | **ゼロ依存** | `JsonString<T>` Branded Type と `Date` 自動復元 |
 
 ## 内部モジュール構成（`src/modules/`）
 
-- `src/modules/generate.ts`: `ts-morph` の `Project` で GAS サーバー側 `.ts` を解析し、`ServerScripts` 型・外部型インポート・インライン型定義・`clientside.json` を合成して出力ファイルを書き出す。MD5 ハッシュによるメモリキャッシュを保持。
+- `src/modules/generate.ts`: `ts-morph` の `Project` で GAS サーバー側 `.ts` を解析し、`ServerScripts` 型・外部型インポート・インライン型定義・`clientside.json` を合成して出力ファイルを書き出す（`GoogleAppsScript.Base.Date` は標準 `Date` へ正規化）。MD5 ハッシュ・診断設定・前回診断結果によるメモリキャッシュを保持。
+- `src/modules/diagnostics.ts`: 公開サーバー関数シグネチャに対する静的 AST RPC 境界診断エンジン（`gas-native-object`, `unserialized-type`, `lossy-json-type`, `unsupported-async-function`, `invalid-form-parameter`, `implicit-any-boundary`）。`GasnukiValidationError` を提供。
 - `src/modules/config.ts`: `defineConfig` と `loadConfig`（`gasnuki.config.{ts,mts,cts,js,mjs,cjs}` を `jiti` で読み込む）。
 - `src/modules/cli.ts`: `commander` による CLI オプション定義と、デフォルト値 < 設定ファイル < 明示 CLI オプションの優先順位マージ（ただし `project` / `watch` はランタイム専用フラグのため常に CLI 値・既定値で上書き）。
 - `src/modules/clientside.json`: `.bin/generate.ts` が `.bin/typedef/clientside.d.ts` から生成する中間 JSON（`.gitignore` 対象。ビルド・テスト前に `pnpm run generate` が必須）。

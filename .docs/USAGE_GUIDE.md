@@ -333,11 +333,34 @@ export default defineConfig({
 
 #### Vite プラグインの特徴
 
-- **`serve` モード専用:** `apply: 'serve'` が設定されており、`vite build` 時には動作しません
+- **`serve` / `build` 両対応（既定）:** `vite dev` では 300ms デバウンス付き監視、`vite build` では `buildStart` で 1 回だけ型生成を実行します（`build: 'check'` で差分検証、`build: false` で `serve` 専用）。
 - **デバウンス機構（300ms）:** 複数ファイルの連続保存でも、型生成は最後の変更から 300ms 後に 1 回だけ実行
 - **設定ファイルのホットリロード:** `gasnuki.config.ts` の変更も自動検知し、設定を再読み込み
 
-### 3.5 設定ファイル (`gasnuki.config.ts`) による一元管理
+### 3.5 静的 RPC 境界診断 & RPC ディレクトリ限定運用
+
+`gasnuki` は型生成と同時に公開サーバー関数を静的検査し、`GoogleAppsScript.*` ホストオブジェクトや未シリアライズの `Date`（`GoogleAppsScript.Base.Date` を含む）・`Map`・`Set`・`BigInt`、`async` 関数、不正な `HTMLFormElement` 利用を警告します。なお、非標準の `GoogleAppsScript.Base.Date` はクライアント向け `appsscript.ts` 出力時に標準 `Date` へ自動正規化されます。
+
+- **診断対象を `./server/api` 等に絞る推奨構成:** バッチ処理やカスタムトリガー等の非 RPC サーバー関数を同じプロジェクトに置く場合、`srcDir: './server/api'` のようにフロント向け RPC エントリポイント用ディレクトリのみを指定することで、全関数を「フロント向け / `*_` / シンプルトリガー」の 3 種だけに制限せずに運用できます。
+- **CI での利用:** `gasnuki --check` で出力ファイルの最新性のみを検証（差分があれば終了コード `1`）、`gasnuki --check --strict` で境界診断違反もエラー終了にします。
+
+```ts
+// gasnuki.config.ts
+import { defineConfig } from '@ciderjs/gasnuki';
+
+export default defineConfig({
+  srcDir: './server/api',
+  diagnostics: {
+    level: 'warn', // 'off' | 'warn' | 'error'
+    serializer: 'tagged', // 'plain'（既定） | 'tagged' | 'custom'
+    rules: {
+      'implicit-any-boundary': 'warn', // オプトインで any 境界も検出可能
+    },
+  },
+});
+```
+
+### 3.6 設定ファイル (`gasnuki.config.ts`) による一元管理
 
 **💡 なぜ効率的か:** CLI オプションや Vite プラグインオプションを個別に管理する代わりに、設定ファイルで一元管理できます。`defineConfig` ヘルパーを使えば型安全に記述できます。
 

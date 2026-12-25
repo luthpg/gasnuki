@@ -6,9 +6,11 @@ import type { GenerateOptions } from '..';
 
 /**
  * User-defined configuration for gasnuki.
- * `project` and `watch` options are excluded as they are runtime flags.
+ * `project`, `watch`, and `check` options are excluded as they are runtime flags.
  */
-export type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
+export type UserConfig = Partial<
+  Omit<GenerateOptions, 'watch' | 'project' | 'check'>
+>;
 
 /**
  * A helper function to define the gasnuki configuration with type safety.

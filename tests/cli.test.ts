@@ -226,7 +226,9 @@ describe('parseArgs', () => {
     const { generateTypes } = await import('../src/index');
 
     // generateTypesでエラーを投げる
-    (generateTypes as any).mockRejectedValue(new Error('Generation failed'));
+    (generateTypes as any).mockRejectedValueOnce(
+      new Error('Generation failed'),
+    );
 
     const command = new Command();
 
@@ -263,7 +265,84 @@ describe('cli', () => {
     expect(mockDescription).toHaveBeenCalled();
     expect(mockVersion).toHaveBeenCalled();
     expect(mockAction).toHaveBeenCalled();
-    expect(mockOption).toHaveBeenCalledTimes(7);
+    expect(mockOption).toHaveBeenCalledTimes(11);
     expect(mockParseAsync).toHaveBeenCalledWith(process.argv);
+  });
+
+  it('--check と --strict の引き継ぎ、およびCLI未指定時の fileConfig.diagnostics オブジェクト保持', async () => {
+    const { Command } = await import('commander');
+    const { loadConfig } = await import('../src/modules/config');
+    const { generateTypes } = await import('../src/index');
+    // @ts-expect-error mockOpts is exposed
+    const { mockOpts } = await import('commander');
+
+    (loadConfig as any).mockResolvedValue({
+      diagnostics: { serializer: 'tagged', level: 'warn' },
+      strict: true,
+    });
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: false,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: true,
+      strict: false,
+      diagnostics: true,
+    });
+
+    const command = new Command();
+    command.getOptionValueSource = vi.fn((key: string) =>
+      key === 'check' ? 'cli' : 'default',
+    );
+
+    await parseArgs(command);
+
+    const callArg = (generateTypes as any).mock.calls[0][0];
+    expect(callArg.check).toBe(true);
+    expect(callArg.strict).toBe(true);
+    expect(callArg.diagnostics).toEqual({
+      serializer: 'tagged',
+      level: 'warn',
+    });
+  });
+
+  it('--no-diagnostics が明示された場合は fileConfig.diagnostics を上書きすること', async () => {
+    const { Command } = await import('commander');
+    const { loadConfig } = await import('../src/modules/config');
+    const { generateTypes } = await import('../src/index');
+    // @ts-expect-error mockOpts is exposed
+    const { mockOpts } = await import('commander');
+
+    (loadConfig as any).mockResolvedValue({
+      diagnostics: { serializer: 'tagged', level: 'error' },
+    });
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: false,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: false,
+      strict: false,
+      diagnostics: false,
+    });
+
+    const command = new Command();
+    (command as any).options = [
+      ...command.options,
+      {
+        attributeName: () => 'diagnostics',
+        defaultValue: true,
+      },
+    ];
+    command.getOptionValueSource = vi.fn((key: string) =>
+      key === 'diagnostics' ? 'cli' : 'default',
+    );
+
+    await parseArgs(command);
+
+    const callArg = (generateTypes as any).mock.calls[0][0];
+    expect(callArg.diagnostics).toBe(false);
   });
 });

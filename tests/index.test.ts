@@ -278,4 +278,40 @@ describe('generateTypes', () => {
     exitSpy.mockRestore();
     onSpy.mockRestore();
   });
+
+  it('check=true または strict=true で GasnukiValidationError が発生した場合は終了コード 1 で終了する', async () => {
+    const { generateAppsScriptTypes } = await import('../src/modules/generate');
+    const { GasnukiValidationError } = await import(
+      '../src/modules/diagnostics'
+    );
+    (generateAppsScriptTypes as any).mockRejectedValueOnce(
+      new GasnukiValidationError('check failed', 'check'),
+    );
+
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    await expect(
+      generateTypes({ ...baseOptions, check: true }),
+    ).rejects.toThrow('process.exit');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    exitSpy.mockRestore();
+  });
+
+  it('watch=true と check=true の併用はエラーログを出して終了コード 1 で終了する', async () => {
+    const { consola } = await import('consola');
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    await expect(
+      generateTypes({ ...baseOptions, watch: true, check: true }),
+    ).rejects.toThrow('process.exit');
+    expect(consola.error).toHaveBeenCalledWith(
+      expect.stringContaining('--watch'),
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    exitSpy.mockRestore();
+  });
 });

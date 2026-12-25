@@ -11,7 +11,8 @@
   - `tests/json.test.ts`: `serialize` / `deserialize`（`Date` 復元・不正日付・深いネスト）
   - `tests/vite.test.ts`: `gasnuki` Vite プラグイン（`configResolved`, `configureServer`, デバウンス）
   - `tests/modules/config.test.ts`: `defineConfig`, `loadConfig`（拡張子優先順位・エラー耐性）
-  - `tests/modules/generate.test.ts`: `generateAppsScriptTypes` の単体テスト群
+  - `tests/modules/generate.test.ts`: `generateAppsScriptTypes` の単体テスト群（`GoogleAppsScript.Base.Date` 正規化・`check`・`strict` を含む）
+  - `tests/modules/diagnostics.test.ts`: `analyzeRpcBoundaries` / `resolveDiagnosticsConfig` の単体テスト群
   - `tests/modules/generate_integration.test.ts`: 外部型・`node_modules`・スコープ付きパッケージの結合テスト
 
 ## 2. モック・テスト作成規約

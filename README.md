@@ -264,6 +264,45 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 // export const serializer = createSerializer(superjson);
 ```
 
+### Static RPC Boundary Diagnostics & CI Check Mode
+
+During type generation, `gasnuki` inspects public server function signatures and warns on common `google.script.run` traps (`GoogleAppsScript.*` host objects such as `Sheet`/`Range`/`Blob`, raw `Date`/`Map`/`Set`/`BigInt`, lossy types inside `JsonString<T>`, `async` functions returning `Promise`, and invalid `HTMLFormElement` usage). Non-standard `GoogleAppsScript.Base.Date` is treated as `Date` and normalized to standard `Date` in the generated client types.
+
+```bash
+# Fail on boundary violations (exit code 1)
+npx @ciderjs/gasnuki --strict
+
+# CI: verify generated types are up to date without writing files
+npx @ciderjs/gasnuki --check
+
+# CI: fail on both drift and boundary violations
+npx @ciderjs/gasnuki --check --strict
+
+# Disable diagnostics if needed
+npx @ciderjs/gasnuki --no-diagnostics
+```
+
+#### Scoping Diagnostics & Generation to an RPC Directory
+
+You don't have to restrict every server function to client-facing, `*_` private, or simple triggers. Point `srcDir` to a dedicated RPC directory (e.g. `./server/api`) so batch jobs and custom triggers can live outside the RPC boundary:
+
+```ts
+// gasnuki.config.ts
+import { defineConfig } from '@ciderjs/gasnuki';
+
+export default defineConfig({
+  srcDir: './server/api',
+  diagnostics: {
+    level: 'warn', // 'off' | 'warn' | 'error'
+    serializer: 'tagged', // 'plain' (default) | 'tagged' | 'custom'
+  },
+});
+```
+
+### Vite Plugin `build` Mode
+
+By default, `@ciderjs/gasnuki/vite` also runs once during `vite build` (`buildStart`). Configure it with `build: true | 'generate' | 'check' | false` (use `build: false` for `serve`-only behavior).
+
 ## Contributing
 
 Bug reports and pull requests are welcome. Please use the `issues` or `pull requests` section.

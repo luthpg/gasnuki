@@ -30,6 +30,7 @@ export const parseArgs = async (command: Command) => {
     ...explicitCliOpts,
     project: cliOpts.project,
     watch: cliOpts.watch,
+    check: cliOpts.check ?? false,
   };
 
   await generateTypes(finalOptions);
@@ -66,7 +67,23 @@ export const runCli = async () => {
     .option('-f, --outputFile <file>', 'Output file name', 'appsscript.ts')
     .option('-w, --watch', 'Watch for changes and re-generate types', false)
     .option('--cache', 'Enable checking generation cache', true)
-    .option('--no-cache', 'Disable checking generation cache', true);
+    .option('--no-cache', 'Disable checking generation cache', true)
+    .option(
+      '--check',
+      'Check if generated types are up-to-date without writing files',
+      false,
+    )
+    .option(
+      '--strict',
+      'Treat RPC boundary diagnostic warnings as errors',
+      false,
+    )
+    .option('--diagnostics', 'Enable static RPC boundary diagnostics', true)
+    .option(
+      '--no-diagnostics',
+      'Disable static RPC boundary diagnostics',
+      true,
+    );
 
   await program.parseAsync(process.argv);
 };

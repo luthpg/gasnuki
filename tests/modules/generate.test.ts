@@ -3325,4 +3325,194 @@ export function useDual(
       "import type { default as JsOnlyQux } from 'js-only-pkg';",
     );
   });
+
+  it('GoogleAppsScript.Base.Date をクライアント向け出力で標準 Date に正規化すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/types/gas-date.d.ts',
+      `declare namespace GoogleAppsScript {
+  namespace Base {
+    interface Date {
+      toISOString(): string;
+      getTime(): number;
+    }
+  }
+}
+declare const __brand: unique symbol;
+type JsonString<T> = string & { [__brand]: T };`,
+    );
+    project.createSourceFile(
+      '/src/date-normalize.ts',
+      `export interface FileMeta {
+  updatedAt: GoogleAppsScript.Base.Date;
+}
+export function getMeta(): JsonString<FileMeta> {
+  return '' as JsonString<FileMeta>;
+}
+export function getDirectDate(): GoogleAppsScript.Base.Date {
+  return {} as GoogleAppsScript.Base.Date;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    const { consola } = await import('consola');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain('updatedAt: Date;');
+    expect(writtenContent).toContain('getDirectDate(): Date;');
+    expect(writtenContent).not.toContain('GoogleAppsScript.Base.Date');
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[unserialized-type]'),
+    );
+    expect(consola.warn).not.toHaveBeenCalledWith(
+      expect.stringContaining('[gas-native-object]'),
+    );
+  });
+
+  it('check: true でファイル書き込みを行わず最新性チェック（一致・CRLF正規化・欠落・差分）を判定すること', async () => {
+    const { existsSync, mkdirSync, readFileSync, writeFileSync } = await import(
+      'node:fs'
+    );
+    const { GasnukiValidationError } = await import(
+      '../../src/modules/diagnostics'
+    );
+
+    const createProject = () => {
+      const p = new Project({ useInMemoryFileSystem: true });
+      p.createSourceFile(
+        '/src/hello.ts',
+        'export function hello(name: string): string { return name; }',
+      );
+      return p;
+    };
+
+    // 1. まず通常生成で出力内容を取得
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: createProject(),
+      cache: false,
+    });
+    const expectedOutput = (writeFileSync as Mock).mock.calls[0][1] as string;
+    vi.clearAllMocks();
+
+    // 2. 一致（CRLF 正規化込み）なら書き込みなしで通過
+    (existsSync as Mock).mockReturnValue(true);
+    (readFileSync as Mock).mockImplementation((p: string) =>
+      p.endsWith('appsscript.ts') ? expectedOutput.replace(/\n/g, '\r\n') : '',
+    );
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: createProject(),
+        check: true,
+      }),
+    ).resolves.toBeUndefined();
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(mkdirSync).not.toHaveBeenCalled();
+
+    // 3. 差分ありなら GasnukiValidationError(kind='check') をスロー
+    (readFileSync as Mock).mockImplementation((p: string) =>
+      p.endsWith('appsscript.ts') ? '// stale file' : '',
+    );
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: createProject(),
+        check: true,
+      }),
+    ).rejects.toMatchObject({
+      name: GasnukiValidationError.name,
+      kind: 'check',
+    });
+    expect(writeFileSync).not.toHaveBeenCalled();
+
+    // 4. ファイル欠落なら GasnukiValidationError(kind='check') をスロー
+    (existsSync as Mock).mockReturnValue(false);
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: createProject(),
+        check: true,
+      }),
+    ).rejects.toMatchObject({
+      name: GasnukiValidationError.name,
+      kind: 'check',
+    });
+    expect(mkdirSync).not.toHaveBeenCalled();
+  });
+
+  it('strict: true で境界診断違反がある場合に GasnukiValidationError(kind=diagnostics) をスローすること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/strict-fail.ts',
+      'export function badDate(): Date { return new Date(); }',
+    );
+    const { GasnukiValidationError } = await import(
+      '../../src/modules/diagnostics'
+    );
+
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: project,
+        strict: true,
+        cache: false,
+      }),
+    ).rejects.toMatchObject({
+      name: GasnukiValidationError.name,
+      kind: 'diagnostics',
+    });
+  });
+
+  it('check: true 単体では境界診断警告があっても差分がなければ成功し、--strict 併用時は失敗すること', async () => {
+    const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
+    const { consola } = await import('consola');
+
+    const createProject = () => {
+      const p = new Project({ useInMemoryFileSystem: true });
+      p.createSourceFile(
+        '/src/warn-only.ts',
+        'export function getDate(): Date { return new Date(); }',
+      );
+      return p;
+    };
+
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: createProject(),
+      cache: false,
+    });
+    const expectedOutput = (writeFileSync as Mock).mock.calls[0][1] as string;
+    vi.clearAllMocks();
+
+    (existsSync as Mock).mockReturnValue(true);
+    (readFileSync as Mock).mockImplementation((p: string) =>
+      p.endsWith('appsscript.ts') ? expectedOutput : '',
+    );
+
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: createProject(),
+        check: true,
+      }),
+    ).resolves.toBeUndefined();
+    expect(consola.warn).toHaveBeenCalledWith(
+      expect.stringContaining('[unserialized-type]'),
+    );
+
+    await expect(
+      generateAppsScriptTypes({
+        ...opts,
+        projectInstance: createProject(),
+        check: true,
+        strict: true,
+      }),
+    ).rejects.toMatchObject({ kind: 'diagnostics' });
+  });
 });
