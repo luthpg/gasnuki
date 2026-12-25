@@ -121,7 +121,10 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
   return plugin;
 
   async function reloadOptions() {
-    const fileConfig = await loadConfig(projectRoot);
+    const fileConfig =
+      isBuildCommand && buildMode !== false
+        ? await loadConfig(projectRoot, { throwOnError: true })
+        : await loadConfig(projectRoot);
     const { build: _build, ...pluginOptions } = options ?? {};
     const defaultOptions: Omit<GenerateOptions, 'watch' | 'project' | 'check'> =
       {

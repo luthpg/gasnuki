@@ -7,7 +7,16 @@ import { loadConfig } from './config';
 export const parseArgs = async (command: Command) => {
   const cliOpts = command.opts<GenerateOptions>();
 
-  const fileConfig = await loadConfig(path.resolve(cliOpts.project));
+  const requireValidConfig = Boolean(cliOpts.check || cliOpts.strict);
+  let fileConfig: Awaited<ReturnType<typeof loadConfig>>;
+  try {
+    fileConfig = requireValidConfig
+      ? await loadConfig(path.resolve(cliOpts.project), { throwOnError: true })
+      : await loadConfig(path.resolve(cliOpts.project));
+  } catch {
+    process.exit(1);
+    return;
+  }
 
   const defaultOpts: Partial<GenerateOptions> = {};
   for (const option of command.options) {

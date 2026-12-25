@@ -345,4 +345,38 @@ describe('cli', () => {
     const callArg = (generateTypes as any).mock.calls[0][0];
     expect(callArg.diagnostics).toBe(false);
   });
+
+  it('--check 実行時に設定ファイルの読み込みに失敗した場合は generateTypes を呼ばず終了コード 1 で終了する', async () => {
+    const { Command } = await import('commander');
+    const { loadConfig } = await import('../src/modules/config');
+    const { generateTypes } = await import('../src/index');
+    // @ts-expect-error mockOpts is exposed
+    const { mockOpts } = await import('commander');
+
+    (loadConfig as any).mockRejectedValueOnce(new Error('Broken config'));
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: false,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: true,
+      strict: false,
+      diagnostics: true,
+    });
+
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    const command = new Command();
+    await expect(parseArgs(command)).rejects.toThrow('process.exit');
+    expect(loadConfig).toHaveBeenCalledWith(expect.any(String), {
+      throwOnError: true,
+    });
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(generateTypes).not.toHaveBeenCalled();
+
+    exitSpy.mockRestore();
+  });
 });

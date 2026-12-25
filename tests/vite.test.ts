@@ -299,4 +299,18 @@ describe('vite-plugin-gasnuki', () => {
 
     expect(generateAppsScriptTypes).not.toHaveBeenCalled();
   });
+
+  it('should fail vite build when config file evaluation fails', async () => {
+    const plugin = getPlugin({ build: 'check' });
+    (loadConfig as Mock).mockRejectedValueOnce(
+      new Error('Config syntax error'),
+    );
+
+    await expect(plugin.configResolved(mockViteBuildConfig)).rejects.toThrow(
+      'Config syntax error',
+    );
+    expect(loadConfig).toHaveBeenCalledWith('/project/root', {
+      throwOnError: true,
+    });
+  });
 });

@@ -528,7 +528,7 @@ interface GenerateOptions {
 
 ```ts
 // gasnuki.config.ts で使用する設定型
-type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
+type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check'>>;
 ```
 
 #### `defineConfig(config: UserConfig): UserConfig`
@@ -537,9 +537,9 @@ type UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project'>>;
 
 ### `@ciderjs/gasnuki/vite`
 
-#### `gasnuki(options?: UserConfig): Plugin`
+#### `gasnuki(options?: GasnukiViteOptions): Plugin`
 
-Vite プラグインファクトリ関数。`serve` モードでのみ動作し、GAS ソースファイルの変更を監視して型定義を自動再生成します。
+Vite プラグインファクトリ関数。`serve` モードでは GAS ソースファイルの変更を監視して型定義を自動再生成し、既定（`build: true` / `'generate'`）では `vite build` の `buildStart` でも型定義を生成します。`build: 'check'` を指定するとビルド時に最新性チェックを実行し、差分や境界エラーがあればビルドを失敗させます。`build: false` の場合のみ `apply: 'serve'`（開発サーバー専用）になります。
 
 ---
 
@@ -599,17 +599,20 @@ Error: Method nonExistentMethod not found in AppsScript.
 - **`undefined` プロパティ:** `JSON.stringify` の仕様どおり除外されます
 - **`NaN`, `Infinity`:** `null` に変換されます
 
-### 🚨 5.7 Vite プラグインは `serve` モード専用
+### 🚨 5.7 Vite プラグインの `vite build` 時の挙動（`build` オプション）
 
-`gasnuki()` Vite プラグインは `apply: 'serve'` が設定されているため、`vite build` 時には動作しません。ビルド前に型を生成する場合は、CLI コマンドを使用してください。
+`gasnuki()` Vite プラグインは既定（`build: true` / `'generate'`）で `vite build` の `buildStart` フックでも型定義を生成します。`serve` モード専用にしたい場合のみ `build: false` を指定してください。CI 等でビルド時にファイル書き換えを行わず最新性だけ検証したい場合は `build: 'check'` を使用します。
 
-```jsonc
-{
-  "scripts": {
-    "prebuild": "gasnuki",
-    "build": "vite build"
-  }
-}
+```ts
+// vite.config.ts
+export default defineConfig({
+  plugins: [
+    // build: true (既定) -> vite build 時に型生成を実行
+    // build: 'check'     -> vite build 時に差分検証のみ実行（不整合ならビルド失敗）
+    // build: false       -> apply: 'serve'（開発サーバー専用）
+    gasnuki({ build: 'check' }),
+  ],
+});
 ```
 
 ### 🚨 5.8 キャッシュにより型が再生成されない場合

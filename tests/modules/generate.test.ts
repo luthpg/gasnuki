@@ -3446,15 +3446,17 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
     expect(mkdirSync).not.toHaveBeenCalled();
   });
 
-  it('strict: true で境界診断違反がある場合に GasnukiValidationError(kind=diagnostics) をスローすること', async () => {
+  it('strict: true で境界診断違反がある場合に既存ファイルを上書きせず GasnukiValidationError(kind=diagnostics) をスローすること', async () => {
     const project = new Project({ useInMemoryFileSystem: true });
     project.createSourceFile(
       '/src/strict-fail.ts',
       'export function badDate(): Date { return new Date(); }',
     );
+    const { writeFileSync, mkdirSync } = await import('node:fs');
     const { GasnukiValidationError } = await import(
       '../../src/modules/diagnostics'
     );
+    vi.clearAllMocks();
 
     await expect(
       generateAppsScriptTypes({
@@ -3467,6 +3469,60 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
       name: GasnukiValidationError.name,
       kind: 'diagnostics',
     });
+    expect(writeFileSync).not.toHaveBeenCalled();
+    expect(mkdirSync).not.toHaveBeenCalled();
+  });
+
+  it('GoogleAppsScript.Base.Date を含む文字列リテラル型や別名前空間参照を誤置換しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/types/gas-stubs.d.ts',
+      `
+declare namespace GoogleAppsScript {
+  namespace Base {
+    interface Date { toISOString(): string; }
+  }
+}
+declare namespace Custom {
+  namespace GoogleAppsScript {
+    namespace Base {
+      interface Date { raw: string; }
+    }
+  }
+}
+`,
+    );
+    project.createSourceFile(
+      '/src/literal-date.ts',
+      `
+export type Label = 'GoogleAppsScript.Base.Date';
+export interface Payload {
+  label: Label;
+  at: GoogleAppsScript.Base.Date;
+  custom: Custom.GoogleAppsScript.Base.Date;
+}
+export function getPayload(): Payload {
+  return {} as Payload;
+}
+`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    vi.clearAllMocks();
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+    expect(writtenContent).toContain(
+      "export type Label = 'GoogleAppsScript.Base.Date';",
+    );
+    expect(writtenContent).toContain('at: Date;');
+    expect(writtenContent).toContain(
+      'custom: Custom.GoogleAppsScript.Base.Date;',
+    );
   });
 
   it('check: true 単体では境界診断警告があっても差分がなければ成功し、--strict 併用時は失敗すること', async () => {

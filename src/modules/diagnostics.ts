@@ -8,7 +8,7 @@ import {
   SyntaxKind,
   type Type,
   TypeFlags,
-  type ts,
+  ts,
 } from 'ts-morph';
 
 export type DiagnosticSeverity = 'off' | 'warn' | 'error';
@@ -180,8 +180,107 @@ export const resolveDiagnosticsConfig = (
   return { serializer, rules };
 };
 
-export const normalizeGasDateTypeText = (text: string): string =>
-  text.replace(/\bGoogleAppsScript\.Base\.Date\b/g, 'Date');
+const isGasBaseDateQualifiedName = (node: ts.QualifiedName): boolean => {
+  if (
+    !ts.isIdentifier(node.right) ||
+    node.right.text !== 'Date' ||
+    !ts.isQualifiedName(node.left)
+  ) {
+    return false;
+  }
+  return (
+    ts.isIdentifier(node.left.left) &&
+    node.left.left.text === 'GoogleAppsScript' &&
+    ts.isIdentifier(node.left.right) &&
+    node.left.right.text === 'Base'
+  );
+};
+
+const isGasBaseDatePropertyAccess = (
+  node: ts.PropertyAccessExpression,
+): boolean => {
+  if (
+    !ts.isIdentifier(node.name) ||
+    node.name.text !== 'Date' ||
+    !ts.isPropertyAccessExpression(node.expression)
+  ) {
+    return false;
+  }
+  return (
+    ts.isIdentifier(node.expression.expression) &&
+    node.expression.expression.text === 'GoogleAppsScript' &&
+    ts.isIdentifier(node.expression.name) &&
+    node.expression.name.text === 'Base'
+  );
+};
+
+const DECLARATION_PREFIX_RE =
+  /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*(?:export|declare|interface|type|class|enum|const|let|var|function|namespace|module|abstract)\b/;
+
+export const normalizeGasDateTypeText = (text: string): string => {
+  if (!text.includes('GoogleAppsScript')) {
+    return text;
+  }
+
+  const looksLikeDeclaration = DECLARATION_PREFIX_RE.test(text);
+  const prefix = looksLikeDeclaration ? '' : 'type __GasnukiNorm__ = ';
+  const suffix = looksLikeDeclaration ? '' : ';';
+  const sourceText = `${prefix}${text}${suffix}`;
+  const sf = ts.createSourceFile(
+    '__gasnuki_norm.ts',
+    sourceText,
+    ts.ScriptTarget.Latest,
+    true,
+    ts.ScriptKind.TS,
+  );
+
+  const replacements: Array<{ start: number; end: number }> = [];
+  const visit = (node: ts.Node) => {
+    if (
+      ts.isQualifiedName(node) &&
+      !ts.isQualifiedName(node.parent) &&
+      !ts.isImportTypeNode(node.parent) &&
+      isGasBaseDateQualifiedName(node)
+    ) {
+      replacements.push({
+        start: node.getStart(sf) - prefix.length,
+        end: node.getEnd() - prefix.length,
+      });
+      return;
+    }
+    if (
+      ts.isPropertyAccessExpression(node) &&
+      ts.isExpressionWithTypeArguments(node.parent) &&
+      isGasBaseDatePropertyAccess(node)
+    ) {
+      replacements.push({
+        start: node.getStart(sf) - prefix.length,
+        end: node.getEnd() - prefix.length,
+      });
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+
+  if (replacements.length === 0) {
+    return text;
+  }
+
+  replacements.sort((a, b) => a.start - b.start);
+  let result = '';
+  let lastIndex = 0;
+  for (const rep of replacements) {
+    if (rep.start < lastIndex || rep.start < 0 || rep.end > text.length) {
+      continue;
+    }
+    result += `${text.slice(lastIndex, rep.start)}Date`;
+    lastIndex = rep.end;
+  }
+  result += text.slice(lastIndex);
+  return result;
+};
 
 const getQualifiedNamespaceChain = (symbol: MorphSymbol): string => {
   const fqn = symbol.getFullyQualifiedName();
@@ -206,6 +305,30 @@ const getQualifiedNamespaceChain = (symbol: MorphSymbol): string => {
 const isGoogleAppsScriptQualifiedName = (fqn: string): boolean =>
   fqn === 'GoogleAppsScript' || fqn.startsWith('GoogleAppsScript.');
 
+const isBuiltinGlobalSymbol = (symbol: MorphSymbol): boolean => {
+  const name = symbol.getName();
+  if (!name || symbol.getFullyQualifiedName() !== name) {
+    return false;
+  }
+  const decls = symbol.getDeclarations();
+  if (decls.length === 0) {
+    return false;
+  }
+  return decls.some((decl) => {
+    const sf = decl.getSourceFile();
+    if (!sf.isDeclarationFile()) {
+      return false;
+    }
+    const fp = sf.getFilePath().replace(/\\/g, '/');
+    return (
+      sf.isFromExternalLibrary() ||
+      /\/typescript\/lib\/lib\.[^/]+\.d\.ts$/i.test(fp) ||
+      /\/@types\/(?:node|web)\//i.test(fp) ||
+      !ts.isExternalModule(sf.compilerNode)
+    );
+  });
+};
+
 const isGasDateType = (type: Type, symbol?: MorphSymbol): boolean => {
   const targetSymbol = symbol ?? type.getSymbol();
   if (!targetSymbol) {
@@ -220,19 +343,10 @@ const isStandardDateType = (type: Type): boolean => {
   if (!sym) {
     return false;
   }
-  const name = sym.getName();
-  if (name !== 'Date') {
+  if (sym.getName() !== 'Date') {
     return false;
   }
-  const fqn = getQualifiedNamespaceChain(sym);
-  if (fqn === 'Date' || fqn === 'GoogleAppsScript.Base.Date') {
-    return true;
-  }
-  return sym
-    .getDeclarations()
-    .some((d) =>
-      /[/\\]typescript[/\\]lib[/\\]/.test(d.getSourceFile().getFilePath()),
-    );
+  return isBuiltinGlobalSymbol(sym);
 };
 
 const isGasSchemaDto = (
@@ -353,7 +467,9 @@ const getPromiseInnerSymbolName = (type: Type): boolean => {
     return false;
   }
   const name = sym.getName();
-  return name === 'Promise' || name === 'PromiseLike';
+  return (
+    (name === 'Promise' || name === 'PromiseLike') && isBuiltinGlobalSymbol(sym)
+  );
 };
 
 const isHtmlFormElementType = (type: Type): boolean => {
@@ -361,7 +477,38 @@ const isHtmlFormElementType = (type: Type): boolean => {
   if (!sym) {
     return false;
   }
-  return sym.getName() === 'HTMLFormElement';
+  return sym.getName() === 'HTMLFormElement' && isBuiltinGlobalSymbol(sym);
+};
+
+const isSymbolOrInternalProperty = (prop: MorphSymbol): boolean => {
+  const name = prop.getName();
+  if (name.startsWith('__@')) {
+    return true;
+  }
+  const decls = prop.getDeclarations();
+  if (decls.length === 0) {
+    return name.startsWith('__');
+  }
+  return decls.every((decl) => {
+    if (
+      Node.isPropertySignature(decl) ||
+      Node.isPropertyDeclaration(decl) ||
+      Node.isPropertyAssignment(decl) ||
+      Node.isMethodSignature(decl) ||
+      Node.isMethodDeclaration(decl)
+    ) {
+      const nameNode = decl.getNameNode();
+      if (Node.isComputedPropertyName(nameNode)) {
+        const expr = nameNode.getExpression();
+        return (
+          !Node.isStringLiteral(expr) &&
+          !Node.isNoSubstitutionTemplateLiteral(expr) &&
+          !Node.isNumericLiteral(expr)
+        );
+      }
+    }
+    return false;
+  });
 };
 
 const getToJsonReturnType = (
@@ -843,6 +990,7 @@ export const analyzeRpcBoundaries = (
       // Built-in non-plain objects (Map, Set, RegExp, Error, TypedArray, URL, DOM nodes)
       if (
         symbol &&
+        isBuiltinGlobalSymbol(symbol) &&
         (PLAIN_JSON_LOSSY_TYPES.has(symbolName) ||
           BUILTIN_TYPED_ARRAY_NAMES.has(symbolName) ||
           symbolName === 'URL' ||
@@ -851,7 +999,9 @@ export const analyzeRpcBoundaries = (
         if (!insideJsonString) {
           const hint =
             symbolName === 'Map' ||
+            symbolName === 'ReadonlyMap' ||
             symbolName === 'Set' ||
+            symbolName === 'ReadonlySet' ||
             symbolName === 'RegExp' ||
             symbolName === 'Error'
               ? " Wrap it with taggedSerializer.serialize() from '@ciderjs/gasnuki/json' or convert to plain data."
@@ -896,6 +1046,51 @@ export const analyzeRpcBoundaries = (
             contextNode,
           );
           return;
+        }
+        // Supported containers (Map/ReadonlyMap/Set/ReadonlySet): inspect element types recursively
+        if (symbolName === 'Map' || symbolName === 'ReadonlyMap') {
+          const typeArgs = rawType.getTypeArguments();
+          if (typeArgs.length >= 1) {
+            inspectType(
+              typeArgs[0],
+              fnInfo,
+              target,
+              `${valuePath}<key>`,
+              contextNode,
+              true,
+              false,
+              activeStacks,
+              depth + 1,
+            );
+          }
+          if (typeArgs.length >= 2) {
+            inspectType(
+              typeArgs[1],
+              fnInfo,
+              target,
+              `${valuePath}<value>`,
+              contextNode,
+              true,
+              false,
+              activeStacks,
+              depth + 1,
+            );
+          }
+        } else if (symbolName === 'Set' || symbolName === 'ReadonlySet') {
+          const typeArgs = rawType.getTypeArguments();
+          if (typeArgs.length >= 1) {
+            inspectType(
+              typeArgs[0],
+              fnInfo,
+              target,
+              `${valuePath}<item>`,
+              contextNode,
+              true,
+              false,
+              activeStacks,
+              depth + 1,
+            );
+          }
         }
         return;
       }
@@ -993,10 +1188,10 @@ export const analyzeRpcBoundaries = (
 
       // Inspect explicit properties
       for (const prop of rawType.getProperties()) {
-        const propName = prop.getName();
-        if (propName.startsWith('__')) {
+        if (isSymbolOrInternalProperty(prop)) {
           continue;
         }
+        const propName = prop.getName();
         let propType: Type | undefined;
         try {
           propType = prop.getTypeAtLocation(contextNode);

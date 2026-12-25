@@ -2,6 +2,7 @@ import { Project } from 'ts-morph';
 import { describe, expect, it } from 'vitest';
 import {
   analyzeRpcBoundaries,
+  normalizeGasDateTypeText,
   type PublicFunctionInfo,
   resolveDiagnosticsConfig,
 } from '../../src/modules/diagnostics';
@@ -104,6 +105,14 @@ declare namespace GoogleAppsScript {
       }
     }
   }
+}
+
+declare interface HTMLFormElement {
+  action: string;
+}
+
+declare interface URL {
+  href: string;
 }
 
 declare const __brand: unique symbol;
@@ -365,7 +374,6 @@ export function rawToJson(): CustomDto {
     project.createSourceFile(
       '/src/sig.ts',
       `
-interface HTMLFormElement { action: string; }
 export async function asyncFn() {
   return 'ok';
 }
@@ -425,6 +433,160 @@ export function invalidFormReturn(): HTMLFormElement {
     ).toBe(true);
   });
 
+  it('同名のユーザー独自型（File / Event / Promise / HTMLFormElement / Date）を組み込み型と誤判定しないこと', () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    addGasStubs(project);
+    project.createSourceFile(
+      '/src/custom-names.ts',
+      `
+export interface File { id: string; name: string; }
+export interface Event { id: string; title: string; }
+export interface Promise { id: string; }
+export interface HTMLFormElement { id: string; }
+export interface Date { year: number; month: number; }
+
+export function getCustomFile(): File {
+  return { id: '1', name: 'doc.txt' };
+}
+export function getCustomEvent(): Event {
+  return { id: '1', title: 'launch' };
+}
+export function getCustomPromise(): Promise {
+  return { id: '1' };
+}
+export function getCustomForm(): HTMLFormElement {
+  return { id: '1' };
+}
+export function getCustomDate(): Date {
+  return { year: 2026, month: 12 };
+}
+`,
+    );
+    // モジュールではないスクリプトファイル側の独自 interface File も誤検知しないこと（ES lib のみ環境）
+    const scriptProject = new Project({
+      useInMemoryFileSystem: true,
+      compilerOptions: { lib: ['lib.es2022.d.ts'] },
+    });
+    scriptProject.createSourceFile(
+      '/src/script-local.ts',
+      `
+interface File { id: string; }
+function getScriptFile(): File {
+  return { id: '1' };
+}
+`,
+    );
+
+    const diags = [
+      ...analyzeRpcBoundaries(collectPublicFunctions(project), {
+        projectPath: '/',
+        strict: true,
+      }),
+      ...analyzeRpcBoundaries(collectPublicFunctions(scriptProject), {
+        projectPath: '/',
+        strict: true,
+      }),
+    ];
+
+    expect(diags).toHaveLength(0);
+  });
+
+  it('serializer: tagged でも Map / ReadonlyMap / Set / ReadonlySet の内部要素型を再帰検査すること', () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    addGasStubs(project);
+    project.createSourceFile(
+      '/src/tagged-containers.ts',
+      `
+export function okContainers(): JsonString<{
+  m: Map<string, Date>;
+  rm: ReadonlyMap<string, bigint>;
+  s: Set<Date>;
+  rs: ReadonlySet<number>;
+}> {
+  return '' as any;
+}
+export function badMapFn(): JsonString<Map<string, () => void>> {
+  return '' as any;
+}
+export function badReadonlyMapUrl(): JsonString<ReadonlyMap<string, URL>> {
+  return '' as any;
+}
+export function badSetSheet(): JsonString<Set<GoogleAppsScript.Spreadsheet.Sheet>> {
+  return '' as any;
+}
+export function badReadonlySetFn(): JsonString<ReadonlySet<() => void>> {
+  return '' as any;
+}
+`,
+    );
+
+    const diags = analyzeRpcBoundaries(collectPublicFunctions(project), {
+      projectPath: '/',
+      diagnostics: { serializer: 'tagged' },
+      strict: true,
+    });
+
+    expect(diags.some((d) => d.functionName === 'okContainers')).toBe(false);
+    expect(
+      diags.some(
+        (d) => d.functionName === 'badMapFn' && d.ruleId === 'lossy-json-type',
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badReadonlyMapUrl' &&
+          d.ruleId === 'lossy-json-type',
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badSetSheet' && d.ruleId === 'gas-native-object',
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badReadonlySetFn' &&
+          d.ruleId === 'lossy-json-type',
+      ),
+    ).toBe(true);
+  });
+
+  it('__ 始まりの通常データ項目を検査し、unique symbol ブランドキーのみ除外すること', () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    addGasStubs(project);
+    project.createSourceFile(
+      '/src/dunder-props.ts',
+      `
+declare const __tag: unique symbol;
+export type BrandedObj = { id: string; [__tag]: Date };
+export function badDunderProp(): { __createdAt: Date } {
+  return { __createdAt: new Date() };
+}
+export function safeSymbolProp(): BrandedObj {
+  return { id: '1' } as BrandedObj;
+}
+`,
+    );
+
+    const diags = analyzeRpcBoundaries(collectPublicFunctions(project), {
+      projectPath: '/',
+      strict: true,
+    });
+
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badDunderProp' &&
+          d.ruleId === 'unserialized-type' &&
+          d.valuePath === '__createdAt',
+      ),
+    ).toBe(true);
+    expect(diags.some((d) => d.functionName === 'safeSymbolProp')).toBe(false);
+  });
+
   it('implicit-any-boundary はオプトイン時のみ検出し、strict 時は error になること', () => {
     const project = new Project({ useInMemoryFileSystem: true });
     addGasStubs(project);
@@ -448,5 +610,44 @@ export function getRows(): any[][] {
     expect(enabled).toHaveLength(1);
     expect(enabled[0].ruleId).toBe('implicit-any-boundary');
     expect(enabled[0].severity).toBe('error');
+  });
+});
+
+describe('normalizeGasDateTypeText', () => {
+  it('GoogleAppsScript.Base.Date の型参照のみを Date に正規化し、文字列リテラル・コメント・別名前空間は保持すること', () => {
+    expect(normalizeGasDateTypeText('GoogleAppsScript.Base.Date | null')).toBe(
+      'Date | null',
+    );
+    expect(
+      normalizeGasDateTypeText(
+        'export type Label = "GoogleAppsScript.Base.Date";',
+      ),
+    ).toBe('export type Label = "GoogleAppsScript.Base.Date";');
+    const templateLiteralType = `export type T = \`\${string}GoogleAppsScript.Base.Date\`;`;
+    expect(normalizeGasDateTypeText(templateLiteralType)).toBe(
+      templateLiteralType,
+    );
+    expect(
+      normalizeGasDateTypeText(
+        'export type Other = Custom.GoogleAppsScript.Base.Date;',
+      ),
+    ).toBe('export type Other = Custom.GoogleAppsScript.Base.Date;');
+    expect(
+      normalizeGasDateTypeText(
+        'export type Sub = GoogleAppsScript.Base.Date.Extra;',
+      ),
+    ).toBe('export type Sub = GoogleAppsScript.Base.Date.Extra;');
+    expect(
+      normalizeGasDateTypeText(
+        '/* GoogleAppsScript.Base.Date */\nexport interface A { "GoogleAppsScript.Base.Date": GoogleAppsScript.Base.Date; }',
+      ),
+    ).toBe(
+      '/* GoogleAppsScript.Base.Date */\nexport interface A { "GoogleAppsScript.Base.Date": Date; }',
+    );
+    expect(
+      normalizeGasDateTypeText(
+        'export interface MyDate extends GoogleAppsScript.Base.Date {}',
+      ),
+    ).toBe('export interface MyDate extends Date {}');
   });
 });

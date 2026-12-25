@@ -87,6 +87,9 @@ export const generateTypes = async ({
         return;
       }
       consola.error(`Type generation failed: ${(e as Error).message}`, e);
+      if (check) {
+        hasValidationError = true;
+      }
     }
   };
 

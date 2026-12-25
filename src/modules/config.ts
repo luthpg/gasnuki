@@ -21,13 +21,26 @@ export function defineConfig(config: UserConfig): UserConfig {
   return config;
 }
 
+export interface LoadConfigOptions {
+  /**
+   * When true, rethrows errors raised while evaluating an existing config file
+   * instead of falling back to `{}`.
+   * @default false
+   */
+  throwOnError?: boolean;
+}
+
 /**
  * Loads the gasnuki configuration file from the project root.
  * It looks for `gasnuki.config.[ts|js|mjs|cjs]` files.
  * @param projectRoot The root directory of the project.
+ * @param options Optional loading behavior flags.
  * @returns A promise that resolves to the user configuration object.
  */
-export async function loadConfig(projectRoot: string): Promise<UserConfig> {
+export async function loadConfig(
+  projectRoot: string,
+  options?: LoadConfigOptions,
+): Promise<UserConfig> {
   const configFileExtensions = ['.ts', '.mts', '.cts', '.js', '.mjs', '.cjs'];
 
   let foundConfigPath: string | undefined;
@@ -62,6 +75,9 @@ export async function loadConfig(projectRoot: string): Promise<UserConfig> {
     return configModule;
   } catch (error) {
     consola.error(`Error loading ${foundConfigFileName}:`, error);
+    if (options?.throwOnError) {
+      throw error;
+    }
     return {};
   }
 }
