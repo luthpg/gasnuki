@@ -214,15 +214,38 @@ const isGasBaseDatePropertyAccess = (
   );
 };
 
-const DECLARATION_PREFIX_RE =
-  /^\s*(?:\/\*[\s\S]*?\*\/\s*|\/\/[^\n]*\n\s*)*(?:export|declare|interface|type|class|enum|const|let|var|function|namespace|module|abstract)\b/;
+const DECLARATION_START_TOKENS = new Set<ts.SyntaxKind>([
+  ts.SyntaxKind.ExportKeyword,
+  ts.SyntaxKind.DeclareKeyword,
+  ts.SyntaxKind.InterfaceKeyword,
+  ts.SyntaxKind.TypeKeyword,
+  ts.SyntaxKind.ClassKeyword,
+  ts.SyntaxKind.EnumKeyword,
+  ts.SyntaxKind.ConstKeyword,
+  ts.SyntaxKind.LetKeyword,
+  ts.SyntaxKind.VarKeyword,
+  ts.SyntaxKind.FunctionKeyword,
+  ts.SyntaxKind.NamespaceKeyword,
+  ts.SyntaxKind.ModuleKeyword,
+  ts.SyntaxKind.AbstractKeyword,
+]);
+
+const startsWithDeclarationKeyword = (text: string): boolean => {
+  const scanner = ts.createScanner(
+    ts.ScriptTarget.Latest,
+    true,
+    ts.LanguageVariant.Standard,
+    text,
+  );
+  return DECLARATION_START_TOKENS.has(scanner.scan());
+};
 
 export const normalizeGasDateTypeText = (text: string): string => {
   if (!text.includes('GoogleAppsScript')) {
     return text;
   }
 
-  const looksLikeDeclaration = DECLARATION_PREFIX_RE.test(text);
+  const looksLikeDeclaration = startsWithDeclarationKeyword(text);
   const prefix = looksLikeDeclaration ? '' : 'type __GasnukiNorm__ = ';
   const suffix = looksLikeDeclaration ? '' : ';';
   const sourceText = `${prefix}${text}${suffix}`;
