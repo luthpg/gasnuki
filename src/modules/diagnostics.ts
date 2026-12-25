@@ -328,7 +328,10 @@ const getQualifiedNamespaceChain = (symbol: MorphSymbol): string => {
 const isGoogleAppsScriptQualifiedName = (fqn: string): boolean =>
   fqn === 'GoogleAppsScript' || fqn.startsWith('GoogleAppsScript.');
 
-const isBuiltinGlobalSymbol = (symbol: MorphSymbol): boolean => {
+const isBuiltinGlobalSymbol = (
+  symbol: MorphSymbol,
+  compilerProgram?: ts.Program,
+): boolean => {
   const name = symbol.getName();
   if (!name || symbol.getFullyQualifiedName() !== name) {
     return false;
@@ -344,10 +347,10 @@ const isBuiltinGlobalSymbol = (symbol: MorphSymbol): boolean => {
     }
     const fp = sf.getFilePath().replace(/\\/g, '/');
     return (
+      Boolean(compilerProgram?.isSourceFileDefaultLibrary(sf.compilerNode)) ||
       sf.isFromExternalLibrary() ||
       /\/typescript\/lib\/lib\.[^/]+\.d\.ts$/i.test(fp) ||
-      /\/@types\/(?:node|web)\//i.test(fp) ||
-      !ts.isExternalModule(sf.compilerNode)
+      /\/@types\/(?:node|web)\//i.test(fp)
     );
   });
 };
@@ -361,7 +364,10 @@ const isGasDateType = (type: Type, symbol?: MorphSymbol): boolean => {
   return fqn === 'GoogleAppsScript.Base.Date';
 };
 
-const isStandardDateType = (type: Type): boolean => {
+const isStandardDateType = (
+  type: Type,
+  compilerProgram?: ts.Program,
+): boolean => {
   const sym = type.getSymbol();
   if (!sym) {
     return false;
@@ -369,7 +375,7 @@ const isStandardDateType = (type: Type): boolean => {
   if (sym.getName() !== 'Date') {
     return false;
   }
-  return isBuiltinGlobalSymbol(sym);
+  return isBuiltinGlobalSymbol(sym, compilerProgram);
 };
 
 const isGasSchemaDto = (
@@ -484,23 +490,33 @@ const getJsonStringInnerType = (type: Type): Type | undefined => {
   return undefined;
 };
 
-const getPromiseInnerSymbolName = (type: Type): boolean => {
+const getPromiseInnerSymbolName = (
+  type: Type,
+  compilerProgram?: ts.Program,
+): boolean => {
   const sym = type.getSymbol();
   if (!sym) {
     return false;
   }
   const name = sym.getName();
   return (
-    (name === 'Promise' || name === 'PromiseLike') && isBuiltinGlobalSymbol(sym)
+    (name === 'Promise' || name === 'PromiseLike') &&
+    isBuiltinGlobalSymbol(sym, compilerProgram)
   );
 };
 
-const isHtmlFormElementType = (type: Type): boolean => {
+const isHtmlFormElementType = (
+  type: Type,
+  compilerProgram?: ts.Program,
+): boolean => {
   const sym = type.getSymbol();
   if (!sym) {
     return false;
   }
-  return sym.getName() === 'HTMLFormElement' && isBuiltinGlobalSymbol(sym);
+  return (
+    sym.getName() === 'HTMLFormElement' &&
+    isBuiltinGlobalSymbol(sym, compilerProgram)
+  );
 };
 
 const isSymbolOrInternalProperty = (prop: MorphSymbol): boolean => {
@@ -523,11 +539,7 @@ const isSymbolOrInternalProperty = (prop: MorphSymbol): boolean => {
       const nameNode = decl.getNameNode();
       if (Node.isComputedPropertyName(nameNode)) {
         const expr = nameNode.getExpression();
-        return (
-          !Node.isStringLiteral(expr) &&
-          !Node.isNoSubstitutionTemplateLiteral(expr) &&
-          !Node.isNumericLiteral(expr)
-        );
+        return Boolean(expr.getType().getFlags() & TypeFlags.ESSymbolLike);
       }
     }
     return false;
@@ -600,10 +612,13 @@ export const analyzeRpcBoundaries = (
   const hasAnyEnabledRule = ALL_RULE_IDS.some(
     (id) => config.rules[id] !== 'off',
   );
-  if (!hasAnyEnabledRule) {
+  if (!hasAnyEnabledRule || functions.length === 0) {
     return [];
   }
 
+  const compilerProgram = functions[0].node
+    .getProject()
+    .getProgram().compilerObject;
   const results: RpcDiagnostic[] = [];
   const emittedKeys = new Set<string>();
 
@@ -841,7 +856,7 @@ export const analyzeRpcBoundaries = (
       }
 
       // Check HTMLFormElement rules
-      if (isHtmlFormElementType(rawType)) {
+      if (isHtmlFormElementType(rawType, compilerProgram)) {
         if (target === 'return') {
           pushDiagnostic(
             'invalid-form-parameter',
@@ -967,7 +982,7 @@ export const analyzeRpcBoundaries = (
       }
 
       // Standard Date
-      if (isStandardDateType(rawType)) {
+      if (isStandardDateType(rawType, compilerProgram)) {
         if (!insideJsonString) {
           pushDiagnostic(
             'unserialized-type',
@@ -983,7 +998,7 @@ export const analyzeRpcBoundaries = (
       }
 
       // Promise / PromiseLike nested in return/param (top-level return Promise is handled separately)
-      if (getPromiseInnerSymbolName(rawType)) {
+      if (getPromiseInnerSymbolName(rawType, compilerProgram)) {
         if (insideJsonString) {
           if (config.serializer !== 'custom') {
             pushDiagnostic(
@@ -1013,7 +1028,7 @@ export const analyzeRpcBoundaries = (
       // Built-in non-plain objects (Map, Set, RegExp, Error, TypedArray, URL, DOM nodes)
       if (
         symbol &&
-        isBuiltinGlobalSymbol(symbol) &&
+        isBuiltinGlobalSymbol(symbol, compilerProgram) &&
         (PLAIN_JSON_LOSSY_TYPES.has(symbolName) ||
           BUILTIN_TYPED_ARRAY_NAMES.has(symbolName) ||
           symbolName === 'URL' ||
@@ -1271,7 +1286,7 @@ export const analyzeRpcBoundaries = (
       'isAsync' in fnNode && typeof fnNode.isAsync === 'function'
         ? fnNode.isAsync()
         : false;
-    if (isAsync || getPromiseInnerSymbolName(returnType)) {
+    if (isAsync || getPromiseInnerSymbolName(returnType, compilerProgram)) {
       pushDiagnostic(
         'unsupported-async-function',
         fnInfo,

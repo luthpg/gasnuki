@@ -379,4 +379,54 @@ describe('cli', () => {
 
     exitSpy.mockRestore();
   });
+
+  it('通常生成（watch=false）でも設定ファイル評価失敗時は終了コード 1 で終了し、watch=true は従来どおり継続すること', async () => {
+    const { Command } = await import('commander');
+    const { loadConfig } = await import('../src/modules/config');
+    const { generateTypes } = await import('../src/index');
+    // @ts-expect-error mockOpts is exposed
+    const { mockOpts } = await import('commander');
+
+    (loadConfig as any).mockRejectedValueOnce(new Error('Broken config'));
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: false,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: false,
+      strict: false,
+      diagnostics: true,
+    });
+
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    const command = new Command();
+    await expect(parseArgs(command)).rejects.toThrow('process.exit');
+    expect(loadConfig).toHaveBeenCalledWith(expect.any(String), {
+      throwOnError: true,
+    });
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(generateTypes).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    (loadConfig as any).mockResolvedValueOnce({});
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: true,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: false,
+      strict: false,
+      diagnostics: true,
+    });
+    await parseArgs(new Command());
+    expect(loadConfig).toHaveBeenCalledWith(expect.any(String));
+    expect(generateTypes).toHaveBeenCalledTimes(1);
+
+    exitSpy.mockRestore();
+  });
 });

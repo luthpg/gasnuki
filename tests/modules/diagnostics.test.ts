@@ -107,6 +107,13 @@ declare namespace GoogleAppsScript {
   }
 }
 
+declare const __brand: unique symbol;
+type JsonString<T> = string & { [__brand]: T };
+`,
+  );
+  project.createSourceFile(
+    '/node_modules/@types/web/index.d.ts',
+    `
 declare interface HTMLFormElement {
   action: string;
 }
@@ -114,9 +121,6 @@ declare interface HTMLFormElement {
 declare interface URL {
   href: string;
 }
-
-declare const __brand: unique symbol;
-type JsonString<T> = string & { [__brand]: T };
 `,
   );
 };
@@ -462,17 +466,30 @@ export function getCustomDate(): Date {
 }
 `,
     );
-    // モジュールではないスクリプトファイル側の独自 interface File も誤検知しないこと（ES lib のみ環境）
+    // モジュールではないスクリプトファイルおよび非モジュール .d.ts の独自型も誤検知しないこと（ES lib のみ環境）
     const scriptProject = new Project({
       useInMemoryFileSystem: true,
       compilerOptions: { lib: ['lib.es2022.d.ts'] },
     });
+    scriptProject.createSourceFile(
+      '/types/user-global.d.ts',
+      `
+interface Event { id: string; title: string; }
+interface Blob { id: string; size: number; }
+`,
+    );
     scriptProject.createSourceFile(
       '/src/script-local.ts',
       `
 interface File { id: string; }
 function getScriptFile(): File {
   return { id: '1' };
+}
+function getGlobalDtsEvent(): Event {
+  return { id: '1', title: 'launch' };
+}
+function getGlobalDtsBlob(): Blob {
+  return { id: '1', size: 10 };
 }
 `,
     );
@@ -554,16 +571,20 @@ export function badReadonlySetFn(): JsonString<ReadonlySet<() => void>> {
     ).toBe(true);
   });
 
-  it('__ 始まりの通常データ項目を検査し、unique symbol ブランドキーのみ除外すること', () => {
+  it('__ 始まりの通常データ項目および文字列定数の計算キーを検査し、unique symbol ブランドキーのみ除外すること', () => {
     const project = new Project({ useInMemoryFileSystem: true });
     addGasStubs(project);
     project.createSourceFile(
       '/src/dunder-props.ts',
       `
 declare const __tag: unique symbol;
+const CREATED_KEY = 'createdAt';
 export type BrandedObj = { id: string; [__tag]: Date };
 export function badDunderProp(): { __createdAt: Date } {
   return { __createdAt: new Date() };
+}
+export function badComputedConstKey(): { [CREATED_KEY]: Date } {
+  return { [CREATED_KEY]: new Date() };
 }
 export function safeSymbolProp(): BrandedObj {
   return { id: '1' } as BrandedObj;
@@ -582,6 +603,14 @@ export function safeSymbolProp(): BrandedObj {
           d.functionName === 'badDunderProp' &&
           d.ruleId === 'unserialized-type' &&
           d.valuePath === '__createdAt',
+      ),
+    ).toBe(true);
+    expect(
+      diags.some(
+        (d) =>
+          d.functionName === 'badComputedConstKey' &&
+          d.ruleId === 'unserialized-type' &&
+          d.valuePath === 'createdAt',
       ),
     ).toBe(true);
     expect(diags.some((d) => d.functionName === 'safeSymbolProp')).toBe(false);

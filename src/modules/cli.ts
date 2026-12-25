@@ -7,7 +7,7 @@ import { loadConfig } from './config';
 export const parseArgs = async (command: Command) => {
   const cliOpts = command.opts<GenerateOptions>();
 
-  const requireValidConfig = Boolean(cliOpts.check || cliOpts.strict);
+  const requireValidConfig = !cliOpts.watch;
   let fileConfig: Awaited<ReturnType<typeof loadConfig>>;
   try {
     fileConfig = requireValidConfig

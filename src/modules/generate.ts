@@ -15,6 +15,7 @@ import {
   SyntaxKind,
   type Type,
   type TypeAliasDeclaration,
+  type TypeParameterDeclaration,
   ts,
   type VariableDeclaration,
 } from 'ts-morph';
@@ -402,6 +403,40 @@ const simplifyType = (type: Type, node: Node): string | null => {
   return null;
 };
 
+const formatTypeParameter = (tp: TypeParameterDeclaration): string => {
+  const raw = tp.getText();
+  const tpStart = tp.getStart();
+  const replacements: Array<{ start: number; end: number; value: string }> = [];
+  const constraint = tp.getConstraint();
+  if (constraint) {
+    replacements.push({
+      start: constraint.getStart() - tpStart,
+      end: constraint.getEnd() - tpStart,
+      value: cleanType(constraint.getText()),
+    });
+  }
+  const defaultNode = tp.getDefault();
+  if (defaultNode) {
+    replacements.push({
+      start: defaultNode.getStart() - tpStart,
+      end: defaultNode.getEnd() - tpStart,
+      value: cleanType(defaultNode.getText()),
+    });
+  }
+  if (replacements.length === 0) {
+    return raw;
+  }
+  replacements.sort((a, b) => a.start - b.start);
+  let out = '';
+  let last = 0;
+  for (const rep of replacements) {
+    out += raw.slice(last, rep.start) + rep.value;
+    last = rep.end;
+  }
+  out += raw.slice(last);
+  return out;
+};
+
 const getInterfaceMethodDefinition_ = (
   name: string,
   node: FunctionDeclaration | ArrowFunction | FunctionExpression,
@@ -409,10 +444,10 @@ const getInterfaceMethodDefinition_ = (
   const typeParameters = node.getTypeParameters?.() ?? [];
   const typeParamsString =
     typeParameters.length > 0
-      ? `<${typeParameters.map((tp) => tp.getText()).join(', ')}>`
+      ? `<${typeParameters.map(formatTypeParameter).join(', ')}>`
       : '';
 
-  const parameters = node
+  const cleanedParameters = node
     .getParameters()
     .map((param) => {
       const paramName = param.getName();
@@ -427,7 +462,7 @@ const getInterfaceMethodDefinition_ = (
       }
 
       const questionToken = param.hasQuestionToken() ? '?' : '';
-      return `${paramName}${questionToken}: ${type}`;
+      return `${paramName}${questionToken}: ${cleanType(type)}`;
     })
     .join(', ');
 
@@ -468,12 +503,6 @@ const getInterfaceMethodDefinition_ = (
   }
 
   const cleanedReturnType = cleanType(returnType);
-  const cleanedParameters = parameters.replace(
-    /:\s*([^,;)]+)/g,
-    (_match, p1) => {
-      return `: ${cleanType(p1)}`;
-    },
-  );
 
   return `${jsDocString}${name}${typeParamsString}(${cleanedParameters}): ${cleanedReturnType};`;
 };

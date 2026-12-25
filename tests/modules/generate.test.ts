@@ -3525,6 +3525,56 @@ export function getPayload(): Payload {
     );
   });
 
+  it('カンマやオブジェクト型を含む引数型と型パラメーター制約・既定型の GoogleAppsScript.Base.Date を正規化すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/types/gas-stubs.d.ts',
+      `
+declare namespace GoogleAppsScript {
+  namespace Base {
+    interface Date { toISOString(): string; }
+  }
+}
+declare const __brand: unique symbol;
+type JsonString<T> = string & { [__brand]: T };
+`,
+    );
+    project.createSourceFile(
+      '/src/complex-params.ts',
+      `
+export function saveMap(
+  data: JsonString<Record<string, GoogleAppsScript.Base.Date>>,
+  opts: { label: 'GoogleAppsScript.Base.Date'; at: GoogleAppsScript.Base.Date },
+): void {}
+
+export function identityDate<
+  T extends GoogleAppsScript.Base.Date = GoogleAppsScript.Base.Date,
+>(value: T): T {
+  return value;
+}
+`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    vi.clearAllMocks();
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1] as string;
+    expect(writtenContent).toContain(
+      "saveMap(data: JsonString<Record<string, Date>>, opts: { label: 'GoogleAppsScript.Base.Date'; at: Date }): void;",
+    );
+    expect(writtenContent).toContain(
+      'identityDate<T extends Date = Date>(value: T): T;',
+    );
+    expect(writtenContent).not.toContain(
+      'Record<string, GoogleAppsScript.Base.Date>',
+    );
+  });
+
   it('check: true 単体では境界診断警告があっても差分がなければ成功し、--strict 併用時は失敗すること', async () => {
     const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
     const { consola } = await import('consola');
