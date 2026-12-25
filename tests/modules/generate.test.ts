@@ -3382,19 +3382,16 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
       '../../src/modules/diagnostics'
     );
 
-    const createProject = () => {
-      const p = new Project({ useInMemoryFileSystem: true });
-      p.createSourceFile(
-        '/src/hello.ts',
-        'export function hello(name: string): string { return name; }',
-      );
-      return p;
-    };
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/hello.ts',
+      'export function hello(name: string): string { return name; }',
+    );
 
     // 1. まず通常生成で出力内容を取得
     await generateAppsScriptTypes({
       ...opts,
-      projectInstance: createProject(),
+      projectInstance: project,
       cache: false,
     });
     const expectedOutput = (writeFileSync as Mock).mock.calls[0][1] as string;
@@ -3408,7 +3405,7 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
     await expect(
       generateAppsScriptTypes({
         ...opts,
-        projectInstance: createProject(),
+        projectInstance: project,
         check: true,
       }),
     ).resolves.toBeUndefined();
@@ -3422,7 +3419,7 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
     await expect(
       generateAppsScriptTypes({
         ...opts,
-        projectInstance: createProject(),
+        projectInstance: project,
         check: true,
       }),
     ).rejects.toMatchObject({
@@ -3436,7 +3433,7 @@ export function getDirectDate(): GoogleAppsScript.Base.Date {
     await expect(
       generateAppsScriptTypes({
         ...opts,
-        projectInstance: createProject(),
+        projectInstance: project,
         check: true,
       }),
     ).rejects.toMatchObject({
@@ -3612,18 +3609,15 @@ export function ping<
     const { existsSync, readFileSync, writeFileSync } = await import('node:fs');
     const { consola } = await import('consola');
 
-    const createProject = () => {
-      const p = new Project({ useInMemoryFileSystem: true });
-      p.createSourceFile(
-        '/src/warn-only.ts',
-        'export function getDate(): Date { return new Date(); }',
-      );
-      return p;
-    };
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/warn-only.ts',
+      'export function getDate(): Date { return new Date(); }',
+    );
 
     await generateAppsScriptTypes({
       ...opts,
-      projectInstance: createProject(),
+      projectInstance: project,
       cache: false,
     });
     const expectedOutput = (writeFileSync as Mock).mock.calls[0][1] as string;
@@ -3637,7 +3631,7 @@ export function ping<
     await expect(
       generateAppsScriptTypes({
         ...opts,
-        projectInstance: createProject(),
+        projectInstance: project,
         check: true,
       }),
     ).resolves.toBeUndefined();
@@ -3648,7 +3642,7 @@ export function ping<
     await expect(
       generateAppsScriptTypes({
         ...opts,
-        projectInstance: createProject(),
+        projectInstance: project,
         check: true,
         strict: true,
       }),
