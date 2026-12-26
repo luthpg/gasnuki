@@ -18,7 +18,7 @@
 - `src/modules/diagnostics.ts`: 公開サーバー関数シグネチャに対する静的 AST RPC 境界診断エンジン（`gas-native-object`, `unserialized-type`, `lossy-json-type`, `unsupported-async-function`, `invalid-form-parameter`, `implicit-any-boundary`）。`GasnukiValidationError` を提供。
 - `src/modules/config.ts`: `defineConfig` と `loadConfig`（`gasnuki.config.{ts,mts,cts,js,mjs,cjs}` を `jiti` で読み込む）。
 - `src/modules/cli.ts`: `commander` による CLI オプション定義と、デフォルト値 < 設定ファイル < 明示 CLI オプションの優先順位マージ（ただし `project` / `watch` はランタイム専用フラグのため常に CLI 値・既定値で上書き）。
-- `src/modules/clientside.json`: `.bin/generate.ts` が `.bin/typedef/clientside.d.ts` から生成する中間 JSON（`.gitignore` 対象。ビルド・テスト前に `pnpm run generate` が必須）。
+- `src/modules/clientside.json`: `.bin/generate.ts` が `.bin/typedef/clientside.d.ts` から生成する中間 JSON（`text` と `strictText` を保持。`.gitignore` 対象。ビルド・テスト前に `pnpm run generate` が必須）。
 
 ## ビルド出力構成（`unbuild`）
 

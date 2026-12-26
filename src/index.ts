@@ -27,6 +27,13 @@ export interface GenerateOptions {
   cache?: boolean;
   diagnostics?: DiagnosticsOption;
   strict?: boolean;
+  /**
+   * When `true`, omits the legacy `[key: string]` index signature from `_AppsScriptRun`
+   * so calling undefined server functions is caught at compile time.
+   * Defaults to `false` in `v0.x` (deprecated) and will become the default in `v1.0.0`.
+   * @default false
+   */
+  strictRunTypes?: boolean;
   check?: boolean;
 }
 
@@ -39,6 +46,7 @@ export const generateTypes = async ({
   cache,
   diagnostics,
   strict,
+  strictRunTypes,
   check,
 }: GenerateOptions) => {
   if (watch && check) {
@@ -71,6 +79,7 @@ export const generateTypes = async ({
         cache,
         diagnostics,
         strict,
+        strictRunTypes,
         check,
         quiet: watch,
       });

@@ -280,7 +280,16 @@ npx @ciderjs/gasnuki --check --strict
 
 # Disable diagnostics if needed
 npx @ciderjs/gasnuki --no-diagnostics
+
+# Omit legacy [key: string] from google.script.run to catch typos at compile time
+npx @ciderjs/gasnuki --strict-run-types
 ```
+
+### Client-Side Global Types (`google.script.host` & `strictRunTypes`)
+
+Generated type files include file-level linter/formatter ignore headers (`biome-ignore-all`, `eslint-disable`, `oxlint-disable`) without `// @ts-nocheck`, and bundle `google.script.run`, `google.script.host` (`close`, `origin`, `setHeight`, `setWidth`, `editor.focus`), `google.script.url`, and `google.script.history` types with environment notes in TSDoc. You do not need to install `@types/google.script.client-side` separately (installing both may cause global namespace conflicts).
+
+Set `strictRunTypes: true` in `gasnuki.config.ts` (or pass `--strict-run-types`) to remove the deprecated `[key: string]` fallback signature from `_AppsScriptRun` so undefined method names fail at compile time (scheduled to become the default in `v1.0.0`). Note that the default `userObject` type parameter (`U`) on `withSuccessHandler` / `withFailureHandler` is `unknown` to avoid explicit `any`; add a type argument or parameter annotation when reading properties from `userObject` (e.g. `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`).
 
 #### Scoping Diagnostics & Generation to an RPC Directory
 

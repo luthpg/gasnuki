@@ -46,6 +46,7 @@ vi.mock('ts-morph', async () => {
 // Mock clientside.json
 vi.mock('../../src/modules/clientside.json', () => ({
   text: '// clientside types',
+  strictText: '// clientside strict types',
 }));
 
 describe('generateAppsScriptTypes Integration', () => {
@@ -1076,4 +1077,128 @@ export function useDual(
 
     expect(diagnostics).toEqual([]);
   });
+
+  it('clientside.json (host API, any-free, strictRunTypes false/true) compiles cleanly and catches typos in strict mode', async () => {
+    const { RealProject } = (await import('ts-morph')) as unknown as {
+      RealProject: typeof Project;
+    };
+    const actualClientside = await vi.importActual<{
+      text: string;
+      strictText: string;
+    }>('../../src/modules/clientside.json');
+
+    // No explicit `any` in either loose or strict client-side templates
+    for (const template of [
+      actualClientside.text,
+      actualClientside.strictText,
+    ]) {
+      expect(template).not.toMatch(/:\s*any\b|=\s*any\b|=>\s*any\b|\bany\[\]/);
+    }
+
+    const createCheckProject = (
+      clientsideCode: string,
+      clientUsage: string,
+    ) => {
+      const project = new RealProject({
+        useInMemoryFileSystem: true,
+        compilerOptions: {
+          strict: true,
+          noUnusedLocals: true,
+          target: 99,
+          module: 99,
+          lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+        },
+      });
+      project.createSourceFile(
+        `${projectPath}/types/appsscript.ts`,
+        `export type ServerScripts = {\n  getUser(id: string): { id: string; name: string };\n};\n\n${clientsideCode}`,
+      );
+      project.createSourceFile(
+        `${projectPath}/client/usage.ts`,
+        `import '../types/appsscript';\n${clientUsage}`,
+      );
+      return project;
+    };
+
+    const validUsage = `
+interface HistoryParams {
+  tab: string;
+}
+
+export function runAll(): void {
+  google.script.run
+    .withSuccessHandler((val) => {
+      void val?.toString();
+    })
+    .withSuccessHandler<{ id: string; name: string }>((val) => {
+      void val.name;
+    })
+    .withFailureHandler((err) => {
+      void err.message;
+    })
+    .withUserObject({ tag: 'ok' })
+    .getUser('u_1');
+
+  const origin: string = google.script.host.origin;
+  void origin;
+  google.script.host.close();
+  google.script.host.editor.focus();
+  google.script.host.setHeight(300);
+  google.script.host.setWidth(450);
+
+  google.script.url.getLocation((loc) => {
+    void loc.hash;
+    void loc.parameter;
+    void loc.parameters;
+  });
+  const historyParams: HistoryParams = { tab: 'home' };
+  google.script.history.push({ page: 1 }, historyParams, 'top');
+  google.script.history.replace({ page: 2 }, historyParams, 'bottom');
+  google.script.history.replace(null, null, null);
+  google.script.history.setChangeHandler((e) => {
+    void e.state;
+    void e.location.hash;
+  });
+}
+`;
+
+    // Both loose and strict templates (including types/appsscript.ts itself) compile cleanly
+    expect(
+      createCheckProject(
+        actualClientside.text,
+        validUsage,
+      ).getPreEmitDiagnostics(),
+    ).toEqual([]);
+    expect(
+      createCheckProject(
+        actualClientside.strictText,
+        validUsage,
+      ).getPreEmitDiagnostics(),
+    ).toEqual([]);
+
+    const typoUsage = `
+export function callTypo(): void {
+  google.script.run.getUsre('u_1');
+}
+`;
+
+    // Loose mode (v0.8 default, deprecated) allows unknown method names for backward compatibility
+    expect(
+      createCheckProject(
+        actualClientside.text,
+        typoUsage,
+      ).getPreEmitDiagnostics(),
+    ).toEqual([]);
+
+    // Strict mode catches typos at compile time (TS2551 "Did you mean" / TS2339 "Property does not exist")
+    const strictDiagnostics = createCheckProject(
+      actualClientside.strictText,
+      typoUsage,
+    )
+      .getPreEmitDiagnostics()
+      .map((d: { getCode: () => number }) => d.getCode());
+    expect(
+      strictDiagnostics.some((code: number) => code === 2339 || code === 2551),
+    ).toBe(true);
+  }, 20000);
 });
