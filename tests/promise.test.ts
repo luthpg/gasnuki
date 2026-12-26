@@ -950,6 +950,172 @@ describe('getPromisedServerScripts', () => {
       await expect(gas.callGas(d)).resolves.toBe('ok');
       expect(mockMethod).toHaveBeenCalledWith(d);
     });
+
+    it('深い共有 DAG（オブジェクト・配列）でも指数時間にならず高速に完了すること', async () => {
+      (globalThis as any).google = undefined;
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      let node: Record<string, unknown> = { leaf: 1 };
+      for (let i = 0; i < 22; i++) {
+        node = { left: node, right: node };
+      }
+      let arrNode: unknown[] = [1];
+      for (let i = 0; i < 22; i++) {
+        arrNode = [arrNode, arrNode];
+      }
+
+      const gas = getPromisedServerScripts<{
+        send: (a: unknown, b: unknown) => string;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+
+      const start = performance.now();
+      await expect(gas.send(node, arrNode)).resolves.toBe('ok');
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(violations).toHaveLength(0);
+    });
+
+    it('Object.freeze された mockupFunctions でも Proxy 不変条件違反にならず動作すること', async () => {
+      (globalThis as any).google = undefined;
+      type FrozenServer = {
+        foo: () => number;
+        jsonFoo: () => string;
+      };
+      const frozenMocks = Object.freeze({
+        foo: async () => 42,
+        jsonFoo: async () => '{"ok":true}',
+      });
+
+      const gasDefault = getPromisedServerScripts<FrozenServer>({
+        mockupFunctions: frozenMocks,
+      });
+      await expect(gasDefault.foo()).resolves.toBe(42);
+
+      const gasJson = getPromisedServerScripts<FrozenServer>({
+        mockupFunctions: frozenMocks,
+        parseJson: true,
+      });
+      await expect(gasJson.jsonFoo()).resolves.toEqual({ ok: true });
+    });
+
+    it('モック関数内の this 呼び出し（receiver）が既定モード・parseJson 有効時の双方で維持されること', async () => {
+      (globalThis as any).google = undefined;
+      type SelfCallingServer = {
+        a: () => number;
+        b: () => number;
+      };
+      const mocks = {
+        async a() {
+          return this.b();
+        },
+        async b() {
+          return 42;
+        },
+      };
+
+      const gasDefault = getPromisedServerScripts<SelfCallingServer>({
+        mockupFunctions: mocks,
+      });
+      await expect(gasDefault.a()).resolves.toBe(42);
+
+      const gasJson = getPromisedServerScripts<SelfCallingServer>({
+        mockupFunctions: mocks,
+        parseJson: true,
+      });
+      await expect(gasJson.a()).resolves.toBe(42);
+    });
+
+    it('境界検証がオブジェクト・配列の getter を実行せず副作用や例外伝播を起こさないこと', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      let reads = 0;
+      const argWithGetter = {
+        get count() {
+          reads += 1;
+          return reads;
+        },
+        get exploding() {
+          throw new Error('should not be invoked by validator');
+        },
+      };
+
+      const arrWithGetter: unknown[] = [];
+      Object.defineProperty(arrWithGetter, 0, {
+        enumerable: true,
+        get() {
+          throw new Error('array getter should not be invoked');
+        },
+      });
+
+      const gas = getPromisedServerScripts<{
+        readCount: (obj: { count: number }, arr: unknown[]) => number;
+      }>({
+        mockupFunctions: {
+          readCount: async (obj) => obj.count,
+        },
+      });
+
+      await expect(gas.readCount(argWithGetter, arrWithGetter)).resolves.toBe(
+        1,
+      );
+      expect(reads).toBe(1);
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+
+    it('別 realm 相当の HTMLFormElement（Symbol.toStringTag）を単独トップレベル引数として許可すること', async () => {
+      (globalThis as any).google = undefined;
+      class CrossRealmForm {
+        get [Symbol.toStringTag]() {
+          return 'HTMLFormElement';
+        }
+      }
+
+      const gas = getPromisedServerScripts<{
+        submitForm: (form: unknown) => string;
+      }>({
+        validateBoundary: 'error',
+        mockupFunctions: {
+          submitForm: async () => 'submitted',
+        },
+      });
+
+      await expect(gas.submitForm(new CrossRealmForm())).resolves.toBe(
+        'submitted',
+      );
+    });
+
+    it('constructor getter が例外を投げる非プレーンオブジェクトでも warn モードで reject しないこと', async () => {
+      (globalThis as any).google = undefined;
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      const weirdProto = {};
+      Object.defineProperty(weirdProto, 'constructor', {
+        get() {
+          throw new Error('constructor exploded');
+        },
+      });
+      const weirdObj = Object.create(weirdProto);
+
+      const gas = getPromisedServerScripts<{
+        send: (x: unknown) => string;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+
+      await expect(gas.send(weirdObj)).resolves.toBe('ok');
+      expect(violations).toHaveLength(1);
+      expect(violations[0].reason).toContain('(Object)');
+    });
   });
 
   describe('双方向シリアライズ（引数 serialize + 戻り値自動 deserialize）', () => {

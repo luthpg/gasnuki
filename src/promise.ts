@@ -59,6 +59,7 @@ export type GetPromisedServerScriptsOptions<
    * サイレント `null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・
    * `RegExp`・`Error`・循環参照・`<form>` 以外の DOM ノード・非プレーンオブジェクト）を検知します。
    * 本番 GAS（`google.script.run` 実行時）には実行されません。
+   * 副作用を避けるため、データプロパティのみを検査しアクセサ（getter）は実行しません。
    * - `'warn'` / `true`（既定）: 警告ログ出力（`onBoundaryViolation` 指定時はそちらを優先）
    * - `'error'`: `TypeError` で Promise を reject
    * - `'off'` / `false`: 無効化
@@ -90,14 +91,20 @@ const isPlainObject = (value: object): boolean => {
 };
 
 const isHtmlFormElement = (value: unknown): boolean =>
-  typeof HTMLFormElement !== 'undefined' && value instanceof HTMLFormElement;
+  (typeof HTMLFormElement !== 'undefined' &&
+    value instanceof HTMLFormElement) ||
+  Object.prototype.toString.call(value) === '[object HTMLFormElement]';
 
 const isDomNode = (value: unknown): boolean =>
   typeof Node !== 'undefined' && value instanceof Node;
 
 const describeConstructor = (value: object): string => {
-  const ctor = (value as { constructor?: { name?: unknown } }).constructor;
-  return typeof ctor?.name === 'string' && ctor.name ? ctor.name : 'Object';
+  try {
+    const ctor = (value as { constructor?: { name?: unknown } }).constructor;
+    return typeof ctor?.name === 'string' && ctor.name ? ctor.name : 'Object';
+  } catch {
+    return 'Object';
+  }
 };
 
 const collectBoundaryViolations = (
@@ -106,6 +113,7 @@ const collectBoundaryViolations = (
   direction: MockBoundaryViolationDirection,
   path: string,
   ancestors: Set<object>,
+  verifiedClean: Set<object>,
   violations: MockBoundaryViolation[],
   allowTopLevelForm: boolean,
 ): void => {
@@ -267,22 +275,33 @@ const collectBoundaryViolations = (
     return;
   }
 
+  if (verifiedClean.has(value)) {
+    return;
+  }
+
   if (Array.isArray(value)) {
+    const beforeCount = violations.length;
     ancestors.add(value);
     for (let i = 0; i < value.length; i++) {
-      if (i in value) {
-        collectBoundaryViolations(
-          value[i],
-          method,
-          direction,
-          `${path}[${i}]`,
-          ancestors,
-          violations,
-          false,
-        );
+      const desc = Object.getOwnPropertyDescriptor(value, i);
+      if (!desc || !('value' in desc)) {
+        continue;
       }
+      collectBoundaryViolations(
+        desc.value,
+        method,
+        direction,
+        `${path}[${i}]`,
+        ancestors,
+        verifiedClean,
+        violations,
+        false,
+      );
     }
     ancestors.delete(value);
+    if (violations.length === beforeCount) {
+      verifiedClean.add(value);
+    }
     return;
   }
 
@@ -296,29 +315,28 @@ const collectBoundaryViolations = (
     return;
   }
 
+  const beforeCount = violations.length;
   ancestors.add(value);
   for (const key of Object.keys(value)) {
     const desc = Object.getOwnPropertyDescriptor(value, key);
-    if (!desc) {
-      continue;
-    }
-    let propValue: unknown;
-    try {
-      propValue = 'value' in desc ? desc.value : desc.get?.call(value);
-    } catch {
+    if (!desc || !('value' in desc)) {
       continue;
     }
     collectBoundaryViolations(
-      propValue,
+      desc.value,
       method,
       direction,
       `${path}.${key}`,
       ancestors,
+      verifiedClean,
       violations,
       false,
     );
   }
   ancestors.delete(value);
+  if (violations.length === beforeCount) {
+    verifiedClean.add(value);
+  }
 };
 
 const formatBoundaryViolation = (v: MockBoundaryViolation): string =>
@@ -404,12 +422,17 @@ export function getPromisedServerScripts<
   const activeSerializer: JsonCodec = serializer ?? defaultSerializer;
   const boundaryMode = normalizeBoundaryMode(validateBoundary);
 
+  const mockTarget = mockupFunctions as Record<
+    string,
+    ((...arg: any[]) => Promise<any>) | undefined
+  >;
+
   return new Proxy<
     Record<string, ((...arg: any[]) => Promise<any>) | undefined>
-  >(mockupFunctions as any, {
-    get(target, method: string) {
+  >({} as Record<string, ((...arg: any[]) => Promise<any>) | undefined>, {
+    get(_target, method: string) {
       if (!('google' in globalThis) || !google?.script?.run) {
-        const mockFunc = target[method];
+        const mockFunc = mockTarget[method];
         if (!mockFunc) {
           if (strictMock) {
             return undefined;
@@ -424,9 +447,10 @@ export function getPromisedServerScripts<
         if (!shouldParseJson && boundaryMode === 'off') {
           return mockFunc;
         }
-        return async (...args: any[]) => {
+        return async function (this: unknown, ...args: any[]) {
           if (boundaryMode !== 'off') {
             const argViolations: MockBoundaryViolation[] = [];
+            const verifiedCleanArgs = new Set<object>();
             const allowSoleForm = args.length === 1;
             for (let i = 0; i < args.length; i++) {
               collectBoundaryViolations(
@@ -435,6 +459,7 @@ export function getPromisedServerScripts<
                 'arg',
                 `args[${i}]`,
                 new Set<object>(),
+                verifiedCleanArgs,
                 argViolations,
                 allowSoleForm,
               );
@@ -446,7 +471,7 @@ export function getPromisedServerScripts<
             );
           }
 
-          const res = await mockFunc(...args);
+          const res = await Reflect.apply(mockFunc, this, args);
 
           if (boundaryMode !== 'off') {
             const returnViolations: MockBoundaryViolation[] = [];
@@ -455,6 +480,7 @@ export function getPromisedServerScripts<
               method,
               'return',
               'return',
+              new Set<object>(),
               new Set<object>(),
               returnViolations,
               false,
