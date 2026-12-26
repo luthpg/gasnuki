@@ -255,6 +255,38 @@ async function fetchData() {
 }
 ```
 
+#### ローカル Mock 境界チェック（`validateBoundary`）
+
+`mockupFunctions` 実行時（ローカル開発・テスト環境のみ）、`google.script.run` 本番環境で失敗またはサイレント `null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・`RegExp`・`Error`・循環参照・単独引数以外の `HTMLFormElement` や DOM 要素・非プレーンオブジェクト）を既定で警告します。
+
+```ts
+export const gas = getPromisedServerScripts<ServerScripts>({
+  mockupFunctions,
+  parseJson: true,
+  validateBoundary: 'warn', // 'warn'（既定） | 'error' | 'off'
+});
+```
+
+#### 双方向（引数＋戻り値）シリアライズパターン
+
+クライアントからサーバーへ `Date` などを渡す場合は、サーバー引数を `JsonString<T>` で定義し、クライアント側で `serialize()`・サーバー側で `deserialize()` を明示的に呼び出します（`Map`/`Set`/`BigInt` が必要な場合は `taggedSerializer` を使用）。
+
+```ts
+// server/api.ts
+import { deserialize, type JsonString, serialize } from '@ciderjs/gasnuki/json';
+
+export function searchEvents(payload: JsonString<{ from: Date; to: Date }>) {
+  const { from, to } = deserialize(payload);
+  return serialize({ fetchedAt: new Date(), from, to });
+}
+
+// src/App.tsx
+import { serialize } from '@ciderjs/gasnuki/json';
+const res = await gas.searchEvents(
+  serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
+);
+```
+
 #### JSON ユーティリティの注意点（テストコードから抽出）
 
 | ケース | 標準 `serialize` / `deserialize` | `taggedSerializer` |

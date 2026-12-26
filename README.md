@@ -264,6 +264,39 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 // export const serializer = createSerializer(superjson);
 ```
 
+#### Local Mock Boundary Validation (`validateBoundary`)
+
+In production GAS, passing raw `Date`, `Function`, or circular objects to `google.script.run` throws a synchronous `TypeError` on the client, and returning them from the server silently turns the entire return value into `null`. When running `mockupFunctions` locally, `getPromisedServerScripts` enables `validateBoundary: 'warn'` by default to catch runtime-only violations (such as excess `Date` properties, circular references, or raw `Date` mock return values) before deployment. It never runs when `google.script.run` is present in production.
+
+```ts
+export const gas = getPromisedServerScripts<ServerScripts>({
+  mockupFunctions,
+  parseJson: true,
+  // 'warn' (default) | 'error' (rejects with TypeError) | 'off' (disabled)
+  validateBoundary: 'warn',
+});
+```
+
+#### Bidirectional Serialization (Arguments + Return Values)
+
+To pass `Date`, `Map`, `Set`, or `BigInt` from client to server, declare the server parameter as `JsonString<T>` and explicitly call `serialize()` on the client and `deserialize()` on the server (or use `taggedSerializer` for non-JSON types):
+
+```ts
+// Server-side (Apps Script)
+import { deserialize, type JsonString, serialize } from '@ciderjs/gasnuki/json';
+
+export function searchEvents(payload: JsonString<{ from: Date; to: Date }>) {
+  const { from, to } = deserialize(payload);
+  return serialize({ fetchedAt: new Date(), from, to });
+}
+
+// Client-side (return value is auto-deserialized when parseJson: true)
+import { serialize } from '@ciderjs/gasnuki/json';
+const result = await gas.searchEvents(
+  serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
+);
+```
+
 ### Static RPC Boundary Diagnostics & CI Check Mode
 
 During type generation, `gasnuki` inspects public server function signatures and warns on common `google.script.run` traps (`GoogleAppsScript.*` host objects such as `Sheet`/`Range`/`Blob`, raw `Date`/`Map`/`Set`/`BigInt`, lossy types inside `JsonString<T>`, `async` functions returning `Promise`, and invalid `HTMLFormElement` usage). Non-standard `GoogleAppsScript.Base.Date` is treated as `Date` and normalized to standard `Date` in the generated client types.

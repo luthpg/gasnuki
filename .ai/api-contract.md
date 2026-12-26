@@ -23,10 +23,12 @@ GAS クライアント（ブラウザ）向けの `google.script.run` Promise �
   - `parseJson?: boolean`（デフォルト `false`。`serializer` 指定時は明示的に `false` でない限り自動で有効化。受信文字列に対し `serializer.canParse` が `false` ならパースせず、パース失敗時は元文字列を返却）
   - `serializer?: JsonCodec`（任意のカスタムシリアライザ。`taggedSerializer` / `createSerializer(superjson)` / `superjson` / `devalue` 等を注入可能）
   - `strictMock?: boolean`（デフォルト `true`。`false` 時は未定義モック呼び出し時に警告ログを出して `undefined` を返す async 関数へフォールバック）
+  - `validateBoundary?: boolean | 'off' | 'warn' | 'error'`（デフォルト `'warn'`。`mockupFunctions` 実行時のみ引数・戻り値の GAS 境界違反を検知し、本番 `google.script.run` 実行時は動作しない。`'error'` 時は `TypeError` で Promise を reject）
+  - `onBoundaryViolation?: (violation: MockBoundaryViolation) => void`（違反検知時のカスタムハンドラ。`'warn'` モードでは既定の `console.warn` の代わりに呼ばれる）
   - **挙動契約**:
     - `google.script.run` が存在しない環境では `mockupFunctions` を使用。
     - `google.script.run` が存在する環境では常に実 GAS 関数を呼び出し、存在しないメソッド名は `Error(\`Method ${method} not found in AppsScript.\`)` をスロー。
-- 公開型: `Promised<T>`, `PromisedWithJson<T>`, `PartialScriptType<T>`, `PartialScriptTypeWithJson<T>`, `GetPromisedServerScriptsOptions<T, IsJson>`, `JsonCodec`, `JsonString<T>`, `TypedSerializer`。
+- 公開型: `Promised<T>`, `PromisedWithJson<T>`, `PartialScriptType<T>`, `PartialScriptTypeWithJson<T>`, `GetPromisedServerScriptsOptions<T, IsJson>`, `MockBoundaryCheckMode`, `MockBoundaryViolationDirection`, `MockBoundaryViolation`, `JsonCodec`, `JsonString<T>`, `TypedSerializer`。
 
 ## 3. `@ciderjs/gasnuki/json`（`src/json.ts`）
 

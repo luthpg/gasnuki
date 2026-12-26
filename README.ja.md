@@ -264,6 +264,39 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 // export const serializer = createSerializer(superjson);
 ```
 
+#### ローカル Mock 境界チェック（`validateBoundary`）
+
+GAS 本番の `google.script.run` では、生の `Date`・`Function`・循環参照などを引数に渡すとクライアント側で同期 `TypeError` になり、戻り値に含めるとエラーを出さず丸ごと `null` になります。`getPromisedServerScripts` は `mockupFunctions` 実行時（ローカル開発・テスト環境のみ）に既定で `validateBoundary: 'warn'` を有効にしており、型チェックをすり抜ける余剰プロパティや循環参照、モック戻り値の生 `Date` を事前に警告します（本番 GAS 実行時は一切動作しません）。
+
+```ts
+export const gas = getPromisedServerScripts<ServerScripts>({
+  mockupFunctions,
+  parseJson: true,
+  // 'warn'（既定） | 'error'（TypeError で reject） | 'off'（無効化）
+  validateBoundary: 'warn',
+});
+```
+
+#### 双方向（引数＋戻り値）シリアライズパターン
+
+クライアントからサーバーへ `Date` や `Set` などを渡す場合は、引数型を `JsonString<T>` として明示的に `serialize()` / `deserialize()`（または `taggedSerializer`）を使います。これにより、`google.script.run` の引数制約と戻り値制約の両方を安全に通過できます。
+
+```ts
+// サーバー側 (Apps Script)
+import { deserialize, type JsonString, serialize } from '@ciderjs/gasnuki/json';
+
+export function searchEvents(payload: JsonString<{ from: Date; to: Date }>) {
+  const { from, to } = deserialize(payload);
+  return serialize({ fetchedAt: new Date(), from, to });
+}
+
+// クライアント側（戻り値は parseJson: true で自動復元）
+import { serialize } from '@ciderjs/gasnuki/json';
+const result = await gas.searchEvents(
+  serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
+);
+```
+
 ### 静的 RPC 境界診断 & CI 最新性検証（`--check` / `--strict`）
 
 `gasnuki` は型生成と同時に公開サーバー関数のシグネチャを検査し、`google.script.run` 固有の落とし穴（`GoogleAppsScript.*` ホストオブジェクト `Sheet`/`Range`/`Blob` 等、未シリアライズの `Date`/`Map`/`Set`/`BigInt`、`JsonString<T>` 内の欠落型、`Promise` を返す `async` 関数、不正な `HTMLFormElement` 引数／戻り値）を警告します。また、`@types/google-apps-script` の非標準 `GoogleAppsScript.Base.Date` は `Date` 同等として診断し、生成するクライアント向け型定義では標準 `Date` へ自動正規化します。

@@ -15,7 +15,7 @@ describe('getPromisedServerScripts', () => {
     (globalThis as any).google = originalGoogle;
   });
 
-  it('googleが存在しない場合はmockupFunctionsを返す', () => {
+  it('googleが存在しない場合はmockupFunctionsを実行する', async () => {
     const mock = { foo: vi.fn().mockResolvedValue(42) };
 
     // globalThis.googleが未定義であることを保証
@@ -24,10 +24,11 @@ describe('getPromisedServerScripts', () => {
     const result = getPromisedServerScripts<typeof mock>({
       mockupFunctions: mock,
     });
-    expect(result.foo).toBe(mock.foo);
+    await expect(result.foo()).resolves.toBe(42);
+    expect(mock.foo).toHaveBeenCalledTimes(1);
   });
 
-  it('google.script.runが存在しない場合はmockupFunctionsを返す', () => {
+  it('google.script.runが存在しない場合はmockupFunctionsを実行する', async () => {
     const mock = { foo: vi.fn().mockResolvedValue(42) };
 
     // googleは存在するがscript.runが存在しない場合
@@ -35,6 +36,18 @@ describe('getPromisedServerScripts', () => {
 
     const result = getPromisedServerScripts<typeof mock>({
       mockupFunctions: mock,
+    });
+    await expect(result.foo()).resolves.toBe(42);
+    expect(mock.foo).toHaveBeenCalledTimes(1);
+  });
+
+  it('validateBoundary: off かつ parseJson 未有効時は mockupFunctions の関数参照をそのまま返す', () => {
+    const mock = { foo: vi.fn().mockResolvedValue(42) };
+    (globalThis as any).google = undefined;
+
+    const result = getPromisedServerScripts<typeof mock>({
+      mockupFunctions: mock,
+      validateBoundary: 'off',
     });
     expect(result.foo).toBe(mock.foo);
   });
@@ -219,7 +232,7 @@ describe('getPromisedServerScripts', () => {
     );
   });
 
-  it('google.script.runが存在しない場合、mockupFunctionsからメソッドを取得する', () => {
+  it('google.script.runが存在しない場合、mockupFunctionsからメソッドを実行する', async () => {
     const mockupFunctions = {
       customMethod: vi.fn().mockResolvedValue('custom result'),
     };
@@ -229,12 +242,11 @@ describe('getPromisedServerScripts', () => {
 
     const result = getPromisedServerScripts({ mockupFunctions });
 
-    // customMethodはmockupFunctionsから取得される
-    expect(result.customMethod).toBe(mockupFunctions.customMethod);
-
-    // 実際に呼び出してみる
+    // 実際に呼び出してmockupFunctionsが実行されることを確認
     const promise = result.customMethod();
     expect(promise).toBeInstanceOf(Promise);
+    await expect(promise).resolves.toBe('custom result');
+    expect(mockupFunctions.customMethod).toHaveBeenCalledTimes(1);
   });
 
   it('mockupFunctionsが指定された場合、存在するメソッドはgoogle.script.runから取得される', async () => {
@@ -466,9 +478,10 @@ describe('getPromisedServerScripts', () => {
     expect(value.date.toISOString()).toBe('2023-01-01T00:00:00.000Z');
   });
 
-  it('mockupFunctions: parseJson: true の場合でも、mockupがオブジェクトを返せばそのまま返される（後方互換性）', async () => {
+  it('mockupFunctions: parseJson: true の場合でも、mockupがオブジェクトを返せばそのまま返される（後方互換性＋既定境界警告）', async () => {
     // google.script.runが存在しない
     (globalThis as any).google = undefined;
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
 
     const expectedObj = { date: new Date('2023-01-01T00:00:00.000Z') };
     const mockupFunctions = {
@@ -482,6 +495,12 @@ describe('getPromisedServerScripts', () => {
 
     const value = await result.jsonMethod();
     expect(value).toBe(expectedObj);
+    expect(warnSpy).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "[gasnuki] Mock boundary return violation in 'jsonMethod' at 'return.date'",
+      ),
+    );
+    warnSpy.mockRestore();
   });
 
   it('should return undefined for undefined mockupFunctions when strictMock is true (default)', () => {
@@ -696,5 +715,328 @@ describe('getPromisedServerScripts', () => {
       serializer: throwingCanParseCodec,
     });
     expect(await realGas.getText()).toBe('plain text');
+  });
+
+  describe('validateBoundary（ローカル Mock 境界シミュレータ）', () => {
+    it('既定（warn）で引数の生 Date・ネスト Date・Function・循環参照・Map/Set/BigInt/クラスインスタンスを警告すること', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      class CustomBox {
+        value = 1;
+      }
+
+      const gas = getPromisedServerScripts<{
+        send: (payload: any) => string;
+      }>({
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+
+      await gas.send(new Date('2026-12-26T10:00:00.000Z'));
+      await gas.send({
+        id: 'u_1',
+        createdAt: new Date('2026-12-26T10:00:00.000Z'),
+        onClick: () => {},
+      });
+
+      const circular: Record<string, unknown> = { name: 'root' };
+      circular.self = circular;
+      await gas.send(circular);
+
+      await gas.send({
+        map: new Map(),
+        set: new Set(),
+        re: /abc/,
+        big: BigInt(10),
+        err: new Error('boom'),
+        bytes: new Uint8Array([1, 2]),
+        box: new CustomBox(),
+      });
+
+      const messages = warnSpy.mock.calls.map((c) => String(c[0]));
+      expect(
+        messages.some((m) => m.includes("at 'args[0]'") && m.includes('Date')),
+      ).toBe(true);
+      expect(
+        messages.some(
+          (m) => m.includes("at 'args[0].createdAt'") && m.includes('Date'),
+        ),
+      ).toBe(true);
+      expect(
+        messages.some(
+          (m) => m.includes("at 'args[0].onClick'") && m.includes('Function'),
+        ),
+      ).toBe(true);
+      expect(
+        messages.some(
+          (m) => m.includes("at 'args[0].self'") && m.includes('Circular'),
+        ),
+      ).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].map'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].set'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].re'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].big'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].err'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].bytes'"))).toBe(true);
+      expect(messages.some((m) => m.includes("at 'args[0].box'"))).toBe(true);
+
+      warnSpy.mockRestore();
+    });
+
+    it('共有参照（非循環 DAG）やプレーンオブジェクト・配列では警告しないこと', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const shared = { tag: 'v1' };
+      const gas = getPromisedServerScripts<{
+        echo: (x: any) => any;
+      }>({
+        mockupFunctions: {
+          echo: async (x) => ({ echoed: x, items: ['a', null, 1, true] }),
+        },
+      });
+
+      await gas.echo({ first: shared, second: shared });
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+
+    it('validateBoundary: error 時は禁止引数でモック未実行のまま TypeError で reject し、禁止戻り値でも reject すること', async () => {
+      (globalThis as any).google = undefined;
+      const sendSpy = vi.fn().mockResolvedValue('ok');
+      const gas = getPromisedServerScripts<{
+        send: (x: any) => string;
+        getBadReturn: () => any;
+      }>({
+        validateBoundary: 'error',
+        mockupFunctions: {
+          send: sendSpy,
+          getBadReturn: async () => ({
+            ok: true,
+            at: new Date('2026-12-26T10:00:00.000Z'),
+          }),
+        },
+      });
+
+      await expect(
+        gas.send({ createdAt: new Date('2026-12-26T10:00:00.000Z') }),
+      ).rejects.toThrow(TypeError);
+      expect(sendSpy).not.toHaveBeenCalled();
+
+      await expect(gas.getBadReturn()).rejects.toThrow(TypeError);
+    });
+
+    it('validateBoundary: off / false で警告・エラーを完全に無効化できること', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const gas = getPromisedServerScripts<{
+        roundtrip: (d: Date) => Date;
+      }>({
+        validateBoundary: false,
+        mockupFunctions: {
+          roundtrip: async (d) => d,
+        },
+      });
+
+      const now = new Date('2026-12-26T10:00:00.000Z');
+      await expect(gas.roundtrip(now)).resolves.toBe(now);
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+
+    it('onBoundaryViolation で構造化された違反情報を受け取り console.warn を抑制できること', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      const gas = getPromisedServerScripts<{
+        save: (x: any) => any;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          save: async () => new Date('2026-12-26T10:00:00.000Z'),
+        },
+      });
+
+      await gas.save({ fn: () => {} });
+      expect(warnSpy).not.toHaveBeenCalled();
+      expect(violations).toEqual([
+        expect.objectContaining({
+          method: 'save',
+          direction: 'arg',
+          path: 'args[0].fn',
+        }),
+        expect.objectContaining({
+          method: 'save',
+          direction: 'return',
+          path: 'return',
+        }),
+      ]);
+
+      warnSpy.mockRestore();
+    });
+
+    it('HTMLFormElement は単独トップレベル引数のみ許可し、複数引数・ネスト・戻り値は警告すること', async () => {
+      (globalThis as any).google = undefined;
+      const origForm = (globalThis as any).HTMLFormElement;
+      const origNode = (globalThis as any).Node;
+      class FakeNode {}
+      class FakeForm extends FakeNode {}
+      (globalThis as any).Node = FakeNode;
+      (globalThis as any).HTMLFormElement = FakeForm;
+
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+      try {
+        const gas = getPromisedServerScripts<{
+          submitForm: (form: any, extra?: string) => any;
+          returnForm: () => any;
+        }>({
+          onBoundaryViolation: (v) => violations.push(v),
+          mockupFunctions: {
+            submitForm: async () => 'ok',
+            returnForm: async () => new FakeForm(),
+          },
+        });
+
+        await gas.submitForm(new FakeForm());
+        expect(violations).toHaveLength(0);
+
+        await gas.submitForm(new FakeForm(), 'extra');
+        await gas.submitForm({ nested: new FakeForm() });
+        await gas.submitForm(new FakeNode());
+        await gas.returnForm();
+
+        expect(violations.map((v) => `${v.direction}:${v.path}`)).toEqual([
+          'arg:args[0]',
+          'arg:args[0].nested',
+          'arg:args[0]',
+          'return:return',
+        ]);
+      } finally {
+        (globalThis as any).HTMLFormElement = origForm;
+        (globalThis as any).Node = origNode;
+      }
+    });
+
+    it('実 GAS（google.script.run）経路では validateBoundary: error でも検証を走らせないこと', async () => {
+      const mockMethod = vi.fn();
+      (globalThis as any).google = {
+        script: {
+          run: {
+            withSuccessHandler: vi.fn((handler: (v: unknown) => void) => ({
+              withFailureHandler: vi.fn().mockReturnValue({
+                callGas: (...args: unknown[]) => {
+                  mockMethod(...args);
+                  handler('ok');
+                },
+              }),
+            })),
+            callGas: mockMethod,
+          },
+        },
+      };
+
+      const gas = getPromisedServerScripts<{ callGas: (d: unknown) => string }>(
+        {
+          validateBoundary: 'error',
+        },
+      );
+      const d = new Date('2026-12-26T10:00:00.000Z');
+      await expect(gas.callGas(d)).resolves.toBe('ok');
+      expect(mockMethod).toHaveBeenCalledWith(d);
+    });
+  });
+
+  describe('双方向シリアライズ（引数 serialize + 戻り値自動 deserialize）', () => {
+    it('標準 serialize/deserialize による双方向 Date 往復が validateBoundary: error 下で違反ゼロで動作すること', async () => {
+      const { deserialize, serialize } = await import('../src/json');
+      (globalThis as any).google = undefined;
+
+      type SearchRange = { from: Date; to: Date };
+      type SearchResult = { count: number; fetchedAt: Date; fromMs: number };
+      type Scripts = {
+        searchEvents: (
+          range: import('../src/json').JsonString<SearchRange>,
+        ) => import('../src/json').JsonString<SearchResult>;
+      };
+
+      const gas = getPromisedServerScripts<Scripts>({
+        parseJson: true,
+        validateBoundary: 'error',
+        mockupFunctions: {
+          searchEvents: async (payload) => {
+            const { from, to } = deserialize(payload);
+            expect(from).toBeInstanceOf(Date);
+            expect(to).toBeInstanceOf(Date);
+            return serialize({
+              count: 2,
+              fetchedAt: new Date('2026-12-26T12:00:00.000Z'),
+              fromMs: from.getTime(),
+            });
+          },
+        },
+      });
+
+      const fromDate = new Date('2026-12-01T00:00:00.000Z');
+      const result = await gas.searchEvents(
+        serialize({
+          from: fromDate,
+          to: new Date('2026-12-31T23:59:59.000Z'),
+        }),
+      );
+
+      expect(result.count).toBe(2);
+      expect(result.fetchedAt).toBeInstanceOf(Date);
+      expect(result.fetchedAt.toISOString()).toBe('2026-12-26T12:00:00.000Z');
+      expect(result.fromMs).toBe(fromDate.getTime());
+    });
+
+    it('taggedSerializer による双方向 Date/Set/BigInt 往復が validateBoundary: error 下で違反ゼロで動作すること', async () => {
+      const { taggedSerializer } = await import('../src/json');
+      (globalThis as any).google = undefined;
+
+      type FilterPayload = { since: Date; tags: Set<string>; cursor: bigint };
+      type FilterResponse = { matchedTags: Set<string>; nextCursor: bigint };
+      type Scripts = {
+        filterItems: (
+          payload: import('../src/json').JsonString<FilterPayload>,
+        ) => import('../src/json').JsonString<FilterResponse>;
+      };
+
+      const gas = getPromisedServerScripts<Scripts>({
+        serializer: taggedSerializer,
+        validateBoundary: 'error',
+        mockupFunctions: {
+          filterItems: async (encoded) => {
+            const { since, tags, cursor } =
+              taggedSerializer.deserialize(encoded);
+            expect(since).toBeInstanceOf(Date);
+            expect(tags).toBeInstanceOf(Set);
+            expect(cursor).toBe(BigInt(42));
+            return taggedSerializer.serialize({
+              matchedTags: new Set([...tags, 'verified']),
+              nextCursor: cursor + BigInt(1),
+            });
+          },
+        },
+      });
+
+      const res = await gas.filterItems(
+        taggedSerializer.serialize({
+          since: new Date('2026-12-26T00:00:00.000Z'),
+          tags: new Set(['gas']),
+          cursor: BigInt(42),
+        }),
+      );
+
+      expect(res.matchedTags).toBeInstanceOf(Set);
+      expect([...res.matchedTags]).toEqual(['gas', 'verified']);
+      expect(res.nextCursor).toBe(BigInt(43));
+    });
   });
 });
