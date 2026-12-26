@@ -1113,15 +1113,23 @@ export function useDual(
         `${projectPath}/types/appsscript.ts`,
         `export type ServerScripts = {\n  getUser(id: string): { id: string; name: string };\n};\n\n${clientsideCode}`,
       );
-      return project.createSourceFile(
+      project.createSourceFile(
         `${projectPath}/client/usage.ts`,
         `import '../types/appsscript';\n${clientUsage}`,
       );
+      return project;
     };
 
     const validUsage = `
+interface HistoryParams {
+  tab: string;
+}
+
 export function runAll(): void {
   google.script.run
+    .withSuccessHandler((val) => {
+      void val?.toString();
+    })
     .withSuccessHandler<{ id: string; name: string }>((val) => {
       void val.name;
     })
@@ -1143,7 +1151,9 @@ export function runAll(): void {
     void loc.parameter;
     void loc.parameters;
   });
-  google.script.history.push({ page: 1 }, { tab: 'home' }, 'top');
+  const historyParams: HistoryParams = { tab: 'home' };
+  google.script.history.push({ page: 1 }, historyParams, 'top');
+  google.script.history.replace({ page: 2 }, historyParams, 'bottom');
   google.script.history.replace(null, null, null);
   google.script.history.setChangeHandler((e) => {
     void e.state;
@@ -1152,7 +1162,7 @@ export function runAll(): void {
 }
 `;
 
-    // Both loose and strict templates compile cleanly with valid usage including google.script.host
+    // Both loose and strict templates (including types/appsscript.ts itself) compile cleanly
     expect(
       createCheckProject(
         actualClientside.text,
@@ -1190,5 +1200,5 @@ export function callTypo(): void {
     expect(
       strictDiagnostics.some((code: number) => code === 2339 || code === 2551),
     ).toBe(true);
-  });
+  }, 20000);
 });

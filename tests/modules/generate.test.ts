@@ -3720,5 +3720,28 @@ export function ping<
     expect((writeFileSync as Mock).mock.calls[1][1]).toContain(
       '// clientside strict types',
     );
+
+    // cache: false で通常版を上書きした場合、既存キャッシュが破棄され次の cache: true (strict) で再生成されること
+    await generateAppsScriptTypes({
+      ...uniqueOpts,
+      projectInstance: project,
+      cache: false,
+      strictRunTypes: false,
+    });
+    expect(writeFileSync).toHaveBeenCalledTimes(3);
+    expect((writeFileSync as Mock).mock.calls[2][1]).toContain(
+      '// clientside types',
+    );
+
+    await generateAppsScriptTypes({
+      ...uniqueOpts,
+      projectInstance: project,
+      cache: true,
+      strictRunTypes: true,
+    });
+    expect(writeFileSync).toHaveBeenCalledTimes(4);
+    expect((writeFileSync as Mock).mock.calls[3][1]).toContain(
+      '// clientside strict types',
+    );
   });
 });

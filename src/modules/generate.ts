@@ -2187,6 +2187,8 @@ export const generateAppsScriptTypes = async ({
         strictRunTypes,
         diagnostics: boundaryDiagnostics,
       });
+    } else {
+      generationCache.delete(cacheKey);
     }
   }
 

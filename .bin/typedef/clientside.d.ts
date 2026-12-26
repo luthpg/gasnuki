@@ -8,7 +8,7 @@ type _AppsScriptRunMethods = RemoveReturnType<ServerScripts> & {
   /**
    * Sets a callback function to run if the server-side function returns successfully.
    */
-  withSuccessHandler: <T = unknown, U = unknown>(
+  withSuccessHandler: <T = string | number | boolean | undefined, U = unknown>(
     callback: (returnValues: T, userObject?: U) => void,
   ) => _AppsScriptRun;
   /**
@@ -71,7 +71,7 @@ interface _AppsScriptHost {
 
 type _AppsScriptHistoryFunction = (
   stateObject: object | null,
-  params?: Record<string, string | string[]> | null,
+  params?: object | null,
   hash?: string | null,
 ) => void;
 

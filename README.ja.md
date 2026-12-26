@@ -289,7 +289,7 @@ npx @ciderjs/gasnuki --strict-run-types
 
 生成ファイルには、型チェックを維持したまま（`// @ts-nocheck` なし）Linter・Formatter 向けのファイル単位 ignore 宣言（`biome-ignore-all`、`eslint-disable`、`oxlint-disable`）を冒頭に出力します。また、`google.script.run` に加えて `google.script.host`（`close`、`origin`、`setHeight`、`setWidth`、`editor.focus`）、`google.script.url`、`google.script.history` の型定義と各 API の対応環境を示す TSDoc を同梱しているため、`@types/google.script.client-side` の別途導入は不要です（併用するとグローバル型定義が競合する場合があります）。
 
-`gasnuki.config.ts` で `strictRunTypes: true`（または CLI の `--strict-run-types`）を指定すると、`_AppsScriptRun` から従来の `[key: string]` を除外でき、未定義のサーバー関数呼び出しをコンパイル時に検知できます（`v0.x` の既定値 `false` は非推奨で、`v1.0.0` で厳格型を既定にする予定です）。
+`gasnuki.config.ts` で `strictRunTypes: true`（または CLI の `--strict-run-types`）を指定すると、`_AppsScriptRun` から従来の `[key: string]` を除外でき、未定義のサーバー関数呼び出しをコンパイル時に検知できます（`v0.x` の既定値 `false` は非推奨で、`v1.0.0` で厳格型を既定にする予定です）。また、明示的な `any` を排除するため `withSuccessHandler` / `withFailureHandler` の第 2 引数（`userObject`）の既定型は `unknown` としています。`userObject` のプロパティを参照する場合は、型引数または引数注釈（例: `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`）を指定してください。
 
 #### RPC 公開ディレクトリのみを検査対象に絞る運用例
 
