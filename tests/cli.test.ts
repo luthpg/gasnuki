@@ -265,7 +265,7 @@ describe('cli', () => {
     expect(mockDescription).toHaveBeenCalled();
     expect(mockVersion).toHaveBeenCalled();
     expect(mockAction).toHaveBeenCalled();
-    expect(mockOption).toHaveBeenCalledTimes(11);
+    expect(mockOption).toHaveBeenCalledTimes(12);
     expect(mockParseAsync).toHaveBeenCalledWith(process.argv);
   });
 
@@ -279,6 +279,7 @@ describe('cli', () => {
     (loadConfig as any).mockResolvedValue({
       diagnostics: { serializer: 'tagged', level: 'warn' },
       strict: true,
+      strictRunTypes: true,
     });
     mockOpts.mockReturnValue({
       project: '/p',
@@ -288,6 +289,7 @@ describe('cli', () => {
       outputFile: 'appsscript.ts',
       check: true,
       strict: false,
+      strictRunTypes: false,
       diagnostics: true,
     });
 
@@ -301,6 +303,7 @@ describe('cli', () => {
     const callArg = (generateTypes as any).mock.calls[0][0];
     expect(callArg.check).toBe(true);
     expect(callArg.strict).toBe(true);
+    expect(callArg.strictRunTypes).toBe(true);
     expect(callArg.diagnostics).toEqual({
       serializer: 'tagged',
       level: 'warn',

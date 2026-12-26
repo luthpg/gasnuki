@@ -87,6 +87,11 @@ export const runCli = async () => {
       'Treat RPC boundary diagnostic warnings as errors',
       false,
     )
+    .option(
+      '--strict-run-types',
+      'Remove legacy index signature from google.script.run for strict method checking',
+      false,
+    )
     .option('--diagnostics', 'Enable static RPC boundary diagnostics', true)
     .option(
       '--no-diagnostics',

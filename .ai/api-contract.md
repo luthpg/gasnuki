@@ -7,7 +7,7 @@
 Node.js 上で型定義生成および設定定義を行うメインエントリポイント。
 
 - `generateTypes(options: GenerateOptions): Promise<void>`
-  - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; check?: boolean }`
+  - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean }`
   - `watch: false` 時は完了後に `process.exit(0)`（`check` / `strict` 違反で `GasnukiValidationError` が発生した場合および `watch && check` 併用時は `process.exit(1)`）、`watch: true` 時は `chokidar` で `srcDir` を監視し `SIGINT`/`SIGTERM` で終了。
 - `defineConfig(config: UserConfig): UserConfig`
   - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check'>>`
@@ -51,12 +51,12 @@ Vite 開発サーバーおよび本番ビルド向けプラグイン。
 
 ## 5. CLI（`bin: gasnuki` / `src/cli.ts` → `src/modules/cli.ts`）
 
-- オプション: `-p, --project <project>`（既定 `cwd`）, `-s, --srcDir <dir>`（既定 `'server'`）, `-o, --outDir <dir>`（既定 `'types'`）, `-f, --outputFile <file>`（既定 `'appsscript.ts'`）, `-w, --watch`（既定 `false`）, `--cache` / `--no-cache`（既定 `true`）, `--check`（既定 `false`）, `--strict`（既定 `false`）, `--diagnostics` / `--no-diagnostics`（既定 `true`）, `-v, --version`。
+- オプション: `-p, --project <project>`（既定 `cwd`）, `-s, --srcDir <dir>`（既定 `'server'`）, `-o, --outDir <dir>`（既定 `'types'`）, `-f, --outputFile <file>`（既定 `'appsscript.ts'`）, `-w, --watch`（既定 `false`）, `--cache` / `--no-cache`（既定 `true`）, `--check`（既定 `false`）, `--strict`（既定 `false`）, `--strict-run-types`（既定 `false`）, `--diagnostics` / `--no-diagnostics`（既定 `true`）, `-v, --version`。
 - 設定優先順位: デフォルト値 < `gasnuki.config.*` < 明示 CLI オプション（`command.getOptionValueSource(key) === 'cli'`）。ただし `project` / `watch` / `check` はランタイム専用フラグのため設定ファイル対象外。
 - `--check` 単体は出力ファイルの欠落・差分のみ失敗（終了コード `1`）。`--strict` または `diagnostics: 'error'` 併用時は境界診断エラーでも終了コード `1`。
 
 ## 6. 生成ファイル・静的診断契約（`src/modules/generate.ts`, `src/modules/diagnostics.ts`）
 
 - 除外対象: `_` 末尾の関数・型・インターフェース、シンプルトリガー（`onOpen`, `onEdit`, `onInstall`, `onSelectionChange`, `doGet`, `doPost`）。
-- 出力: 必要な `import type`、インライン型・エクスポート型、`export type ServerScripts = { ... }`、`.bin/typedef/clientside.d.ts` 由来の `google` グローバル型定義。非標準 `GoogleAppsScript.Base.Date` は標準 `Date` へ正規化して出力。
+- 出力: 冒頭に Linter/Formatter 向けのファイル単位 ignore 宣言（`biome-ignore-all lint/format`, `eslint-disable`, `oxlint-disable`。`// @ts-nocheck` は付与しない）、必要な `import type`、インライン型・エクスポート型、`export type ServerScripts = { ... }`、`.bin/typedef/clientside.d.ts` 由来の `google` グローバル型定義（`run`, `host`, `url`, `history`、explicit `any` なし、`strictRunTypes: true` で `_AppsScriptRun` の `[key: string]` を除外）。非標準 `GoogleAppsScript.Base.Date` は標準 `Date` へ正規化して出力。
 - 静的 RPC 境界診断: `gas-native-object`, `unserialized-type`, `lossy-json-type`, `unsupported-async-function`, `invalid-form-parameter`（既定 `'warn'`）、`implicit-any-boundary`（既定 `'off'`）。`GoogleAppsScript.Base.Date` は `Date` 同等として判定。
