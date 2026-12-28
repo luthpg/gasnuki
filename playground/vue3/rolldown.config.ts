@@ -9,5 +9,5 @@ export default defineConfig({
     format: 'esm',
   },
   
-  plugins: [removeExportPlugin('app.js')],
+  plugins: [removeExportPlugin()],
 });
