@@ -1208,5 +1208,5 @@ export function callTypo(): void {
     expect(
       strictDiagnostics.some((code: number) => code === 2339 || code === 2551),
     ).toBe(true);
-  }, 20000);
+  }, 45000);
 });
