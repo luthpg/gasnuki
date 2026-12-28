@@ -90,10 +90,25 @@ const isPlainObject = (value: object): boolean => {
   return proto === Object.prototype || proto === null;
 };
 
-const isHtmlFormElement = (value: unknown): boolean =>
-  (typeof HTMLFormElement !== 'undefined' &&
-    value instanceof HTMLFormElement) ||
-  Object.prototype.toString.call(value) === '[object HTMLFormElement]';
+const isHtmlFormElement = (value: unknown): boolean => {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  if (
+    typeof HTMLFormElement !== 'undefined' &&
+    value instanceof HTMLFormElement
+  ) {
+    return true;
+  }
+  if (isPlainObject(value)) {
+    return false;
+  }
+  try {
+    return Object.prototype.toString.call(value) === '[object HTMLFormElement]';
+  } catch {
+    return false;
+  }
+};
 
 const isDomNode = (value: unknown): boolean =>
   typeof Node !== 'undefined' && value instanceof Node;
@@ -113,7 +128,7 @@ const collectBoundaryViolations = (
   direction: MockBoundaryViolationDirection,
   path: string,
   ancestors: Set<object>,
-  verifiedClean: Set<object>,
+  visited: Set<object>,
   violations: MockBoundaryViolation[],
   allowTopLevelForm: boolean,
 ): void => {
@@ -275,12 +290,11 @@ const collectBoundaryViolations = (
     return;
   }
 
-  if (verifiedClean.has(value)) {
+  if (visited.has(value)) {
     return;
   }
 
   if (Array.isArray(value)) {
-    const beforeCount = violations.length;
     ancestors.add(value);
     for (let i = 0; i < value.length; i++) {
       const desc = Object.getOwnPropertyDescriptor(value, i);
@@ -293,15 +307,13 @@ const collectBoundaryViolations = (
         direction,
         `${path}[${i}]`,
         ancestors,
-        verifiedClean,
+        visited,
         violations,
         false,
       );
     }
     ancestors.delete(value);
-    if (violations.length === beforeCount) {
-      verifiedClean.add(value);
-    }
+    visited.add(value);
     return;
   }
 
@@ -315,7 +327,6 @@ const collectBoundaryViolations = (
     return;
   }
 
-  const beforeCount = violations.length;
   ancestors.add(value);
   for (const key of Object.keys(value)) {
     const desc = Object.getOwnPropertyDescriptor(value, key);
@@ -328,15 +339,13 @@ const collectBoundaryViolations = (
       direction,
       `${path}.${key}`,
       ancestors,
-      verifiedClean,
+      visited,
       violations,
       false,
     );
   }
   ancestors.delete(value);
-  if (violations.length === beforeCount) {
-    verifiedClean.add(value);
-  }
+  visited.add(value);
 };
 
 const formatBoundaryViolation = (v: MockBoundaryViolation): string =>
@@ -430,8 +439,11 @@ export function getPromisedServerScripts<
   return new Proxy<
     Record<string, ((...arg: any[]) => Promise<any>) | undefined>
   >({} as Record<string, ((...arg: any[]) => Promise<any>) | undefined>, {
-    get(_target, method: string) {
+    get(_target, method: string | symbol, receiver) {
       if (!('google' in globalThis) || !google?.script?.run) {
+        if (typeof method !== 'string') {
+          return Reflect.get(mockTarget, method, receiver);
+        }
         const mockFunc = mockTarget[method];
         if (!mockFunc) {
           if (strictMock) {
@@ -450,7 +462,7 @@ export function getPromisedServerScripts<
         return async function (this: unknown, ...args: any[]) {
           if (boundaryMode !== 'off') {
             const argViolations: MockBoundaryViolation[] = [];
-            const verifiedCleanArgs = new Set<object>();
+            const visitedArgs = new Set<object>();
             const allowSoleForm = args.length === 1;
             for (let i = 0; i < args.length; i++) {
               collectBoundaryViolations(
@@ -459,7 +471,7 @@ export function getPromisedServerScripts<
                 'arg',
                 `args[${i}]`,
                 new Set<object>(),
-                verifiedCleanArgs,
+                visitedArgs,
                 argViolations,
                 allowSoleForm,
               );
@@ -495,6 +507,9 @@ export function getPromisedServerScripts<
           return shouldParseJson ? tryDeserialize(res, activeSerializer) : res;
         };
       }
+      if (typeof method !== 'string') {
+        return undefined;
+      }
       if (!(method in google.script.run)) {
         throw Error(`Method ${method} not found in AppsScript.`);
       }
@@ -509,6 +524,25 @@ export function getPromisedServerScripts<
             .withFailureHandler(reject)
             [method](...args);
         });
+    },
+    set(_target, prop, value) {
+      return Reflect.set(mockTarget, prop, value);
+    },
+    deleteProperty(_target, prop) {
+      return Reflect.deleteProperty(mockTarget, prop);
+    },
+    has(_target, prop) {
+      return Reflect.has(mockTarget, prop);
+    },
+    ownKeys() {
+      return Reflect.ownKeys(mockTarget);
+    },
+    getOwnPropertyDescriptor(_target, prop) {
+      const desc = Reflect.getOwnPropertyDescriptor(mockTarget, prop);
+      return desc ? { ...desc, configurable: true } : undefined;
+    },
+    defineProperty(_target, prop, descriptor) {
+      return Reflect.defineProperty(mockTarget, prop, descriptor);
     },
   }) as any;
 }

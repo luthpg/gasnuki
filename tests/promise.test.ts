@@ -1116,6 +1116,136 @@ describe('getPromisedServerScripts', () => {
       expect(violations).toHaveLength(1);
       expect(violations[0].reason).toContain('(Object)');
     });
+
+    it('違反を含む深い共有 DAG でも探索と警告回数が有界であること', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      let node: Record<string, unknown> = {
+        bad: new Date('2026-12-26T00:00:00.000Z'),
+      };
+      for (let i = 0; i < 22; i++) {
+        node = { left: node, right: node };
+      }
+
+      const gas = getPromisedServerScripts<{
+        send: (x: unknown) => string;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+
+      const start = performance.now();
+      await expect(gas.send(node)).resolves.toBe('ok');
+      expect(performance.now() - start).toBeLessThan(1000);
+      expect(violations).toHaveLength(1);
+      expect(violations[0].reason).toContain('Date');
+
+      const gasWarn = getPromisedServerScripts<{
+        send: (x: unknown) => string;
+      }>({
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+      await expect(gasWarn.send(node)).resolves.toBe('ok');
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      warnSpy.mockRestore();
+    });
+
+    it('Symbol.toStringTag が HTMLFormElement のプレーンオブジェクトはフォーム扱いせず違反検出すること', async () => {
+      (globalThis as any).google = undefined;
+      const spoofedPlain = {
+        [Symbol.toStringTag]: 'HTMLFormElement',
+        at: new Date('2026-12-26T00:00:00.000Z'),
+      };
+
+      const gas = getPromisedServerScripts<{
+        submitForm: (form: unknown) => string;
+      }>({
+        validateBoundary: 'error',
+        mockupFunctions: {
+          submitForm: async () => 'submitted',
+        },
+      });
+
+      await expect(gas.submitForm(spoofedPlain)).rejects.toThrow(TypeError);
+    });
+
+    it('Symbol.toStringTag の getter が例外を投げても warn モードで Mock が実行・解決すること', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const plainWithThrowingTag = {};
+      Object.defineProperty(plainWithThrowingTag, Symbol.toStringTag, {
+        get() {
+          throw new Error('plain toStringTag exploded');
+        },
+      });
+
+      const protoWithThrowingTag = {};
+      Object.defineProperty(protoWithThrowingTag, Symbol.toStringTag, {
+        get() {
+          throw new Error('non-plain toStringTag exploded');
+        },
+      });
+      const nonPlainWithThrowingTag = Object.create(protoWithThrowingTag);
+
+      const gas = getPromisedServerScripts<{
+        send: (x: unknown) => string;
+      }>({
+        mockupFunctions: {
+          send: async () => 'ok',
+        },
+      });
+
+      await expect(gas.send(plainWithThrowingTag)).resolves.toBe('ok');
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      await expect(gas.send(nonPlainWithThrowingTag)).resolves.toBe('ok');
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+
+      warnSpy.mockRestore();
+    });
+
+    it('返却された Mock Proxy に対する代入・削除・存在確認・列挙・vi.spyOn が mockupFunctions と整合すること', async () => {
+      (globalThis as any).google = undefined;
+      type MockServer = {
+        foo: () => number;
+        bar: () => number;
+      };
+      const mocks: {
+        foo: () => Promise<number>;
+        bar?: () => Promise<number>;
+      } = {
+        foo: async () => 1,
+        bar: async () => 10,
+      };
+
+      const gas = getPromisedServerScripts<MockServer>({
+        mockupFunctions: mocks,
+      });
+
+      expect('foo' in gas).toBe(true);
+      expect(Object.keys(gas)).toEqual(['foo', 'bar']);
+
+      const spy = vi.spyOn(gas, 'foo');
+      await expect(gas.foo()).resolves.toBe(1);
+      expect(spy).toHaveBeenCalledTimes(1);
+      spy.mockRestore();
+
+      gas.foo = async () => 2;
+      await expect(gas.foo()).resolves.toBe(2);
+
+      delete (gas as { bar?: () => Promise<number> }).bar;
+      expect('bar' in gas).toBe(false);
+      expect(Object.keys(gas)).toEqual(['foo']);
+      expect(gas.bar).toBeUndefined();
+    });
   });
 
   describe('双方向シリアライズ（引数 serialize + 戻り値自動 deserialize）', () => {
