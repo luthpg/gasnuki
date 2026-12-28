@@ -267,6 +267,8 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 });
 ```
 
+> **補足（`parseJson: true` 時に復元済みオブジェクトを直接返すモックについて）:** `mockupFunctions` は `JsonString<T>` と復元済み値（`UnwrapJson<R>`）の両方を返せますが、`validateBoundary` はデシリアライズ前の生戻り値を検査します。本番サーバー関数が `serialize()` を返していても、モックが `Date`・`Map`・`Set`・`BigInt` 等を含む復元済みオブジェクトを直接返すと `'warn'` で警告（`'error'` で reject）されます。通信形式まで含めて検証したい場合はモック側も `serialize()` を返し、復元済みオブジェクトを直接返すモックで警告を止めたい場合は `validateBoundary: 'off'` を指定してください。
+
 #### 双方向（引数＋戻り値）シリアライズパターン
 
 クライアントからサーバーへ `Date` などを渡す場合は、サーバー引数を `JsonString<T>` で定義し、クライアント側で `serialize()`・サーバー側で `deserialize()` を明示的に呼び出します（`Map`/`Set`/`BigInt` が必要な場合は `taggedSerializer` を使用）。

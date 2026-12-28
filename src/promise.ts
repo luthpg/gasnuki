@@ -60,6 +60,8 @@ export type GetPromisedServerScriptsOptions<
    * `RegExp`・`Error`・循環参照・`<form>` 以外の DOM ノード・非プレーンオブジェクト）を検知します。
    * 本番 GAS（`google.script.run` 実行時）には実行されません。
    * 副作用を避けるため、データプロパティのみを検査しアクセサ（getter）は実行しません。
+   * `parseJson: true` 時にモックが復元済みオブジェクト（`Date` 等）を直接返した場合もデシリアライズ前に検知されます。
+   * 通信形式で検証する場合はモックも `serialize()` を返し、復元済みオブジェクト返却のまま抑制したい場合は `'off'` を指定してください。
    * - `'warn'` / `true`（既定）: 警告ログ出力（`onBoundaryViolation` 指定時はそちらを優先）
    * - `'error'`: `TypeError` で Promise を reject
    * - `'off'` / `false`: 無効化
