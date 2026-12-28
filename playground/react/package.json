@@ -18,7 +18,7 @@
 	},
 	"devDependencies": {
 		"@eslint/js": "^9.25.0",
-		"@google/clasp": "3.0.6-alpha",
+		"@google/clasp": "3.2.0",
 		"@types/google-apps-script": "^1.0.99",
 		"@types/react": "^19.1.2",
 		"@types/react-dom": "^19.1.2",
