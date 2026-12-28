@@ -267,7 +267,7 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 });
 ```
 
-> **補足（`parseJson: true` 時に復元済みオブジェクトを直接返すモックについて）:** `mockupFunctions` は `JsonString<T>` と復元済み値（`UnwrapJson<R>`）の両方を返せますが、`validateBoundary` はデシリアライズ前の生戻り値を検査します。本番サーバー関数が `serialize()` を返していても、モックが `Date`・`Map`・`Set`・`BigInt` 等を含む復元済みオブジェクトを直接返すと `'warn'` で警告（`'error'` で reject）されます。通信形式まで含めて検証したい場合はモック側も `serialize()` を返し、復元済みオブジェクトを直接返すモックで警告を止めたい場合は `validateBoundary: 'off'` を指定してください。
+> **補足（`parseJson: true` 時に復元済みオブジェクトを直接返すモックについて）:** `mockupFunctions` は `JsonString<T>` と復元済み値（`UnwrapJson<R>`）の両方を返せますが、`validateBoundary` はデシリアライズ前の生戻り値を検査します。本番サーバー関数が設定済みのシリアライザでシリアライズした値を返していても、モックが `Date`・`Map`・`Set`・`BigInt` 等を含む復元済みオブジェクトを直接返すと `'warn'` で警告（`'error'` で reject）されます。通信形式まで含めて検証したい場合は、モック側も設定したシリアライザ（既定は `serialize()`、`serializer: taggedSerializer` 等を指定している場合は `taggedSerializer.serialize()` など同じシリアライザの `serialize()`）でシリアライズした値を返し、復元済みオブジェクトを直接返すモックで警告を止めたい場合は `validateBoundary: 'off'` を指定してください。
 
 #### 双方向（引数＋戻り値）シリアライズパターン
 

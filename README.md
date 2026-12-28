@@ -277,7 +277,7 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 });
 ```
 
-> **Note (`parseJson: true` with deserialized mock return values):** `mockupFunctions` allows returning either a serialized `JsonString<T>` or an already-deserialized value (`UnwrapJson<R>`). Because `validateBoundary` inspects the raw mock return value before deserialization, returning an already-deserialized object containing `Date`, `Map`, `Set`, or `BigInt` will trigger a warning (or reject in `'error'` mode) even when the real GAS function returns `serialize(...)`. Return `serialize(...)` from the mock to test the production wire format, or set `validateBoundary: 'off'` if you prefer returning deserialized objects directly in local mocks.
+> **Note (`parseJson: true` with deserialized mock return values):** `mockupFunctions` allows returning either a serialized `JsonString<T>` or an already-deserialized value (`UnwrapJson<R>`). Because `validateBoundary` inspects the raw mock return value before deserialization, returning an already-deserialized object containing `Date`, `Map`, `Set`, or `BigInt` will trigger a warning (or reject in `'error'` mode) even when the real GAS function returns a serialized string. Return a value serialized with the configured serializer (e.g., `serialize(...)` by default, or `taggedSerializer.serialize(...)` / your custom serializer's `serialize(...)` when `serializer` is set) from the mock to test the production wire format, or set `validateBoundary: 'off'` if you prefer returning deserialized objects directly in local mocks.
 
 #### Bidirectional Serialization (Arguments + Return Values)
 
