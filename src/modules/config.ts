@@ -7,6 +7,10 @@ import type { GenerateOptions } from '..';
 /**
  * User-defined configuration for gasnuki.
  * `project`, `watch`, and `check` options are excluded as they are runtime flags.
+ *
+ * @remarks
+ * Deprecation notice (`v1.0.0`): Leaving `strictRunTypes` unset or `false` is deprecated
+ * in `v0.x`; `strictRunTypes: true` will become the default in `v1.0.0`.
  */
 export type UserConfig = Partial<
   Omit<GenerateOptions, 'watch' | 'project' | 'check'>

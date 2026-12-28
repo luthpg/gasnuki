@@ -331,4 +331,69 @@ describe('generateTypes', () => {
     expect(exitSpy).toHaveBeenCalledWith(1);
     exitSpy.mockRestore();
   });
+
+  it('通常生成（watch=false, check=false）で予期せぬ例外が発生した場合も終了コード 1 で終了する', async () => {
+    const { generateAppsScriptTypes } = await import('../src/modules/generate');
+    (generateAppsScriptTypes as any).mockRejectedValueOnce(
+      new Error('Unexpected filesystem error'),
+    );
+
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    await expect(
+      generateTypes({ ...baseOptions, watch: false, check: false }),
+    ).rejects.toThrow('process.exit');
+    expect(exitSpy).toHaveBeenCalledWith(1);
+    exitSpy.mockRestore();
+  });
+
+  it('watch=true で SIGINT/SIGTERM は process.once で登録され、多重発火でも watcher.close() は 1 回だけ実行される', async () => {
+    const { watch } = await import('chokidar');
+    const mockClose = vi.fn().mockResolvedValue(undefined);
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      close: mockClose,
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const registeredHandlers = new Map<string, () => Promise<void>>();
+    const onceSpy = vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => Promise<void>,
+    ) => {
+      registeredHandlers.set(event, listener);
+      return process;
+    }) as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation((() => process) as any);
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
+
+    await generateTypes({ ...baseOptions, watch: true });
+
+    expect(onceSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
+    expect(onceSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+
+    const sigintHandler = registeredHandlers.get('SIGINT');
+    const sigtermHandler = registeredHandlers.get('SIGTERM');
+    expect(sigintHandler).toBeDefined();
+    expect(sigtermHandler).toBeDefined();
+
+    // SIGINT と SIGTERM が連続発火しても watcher.close() は 1 回のみ
+    await Promise.all([sigintHandler?.(), sigtermHandler?.()]);
+
+    expect(mockClose).toHaveBeenCalledTimes(1);
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', sigintHandler);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', sigtermHandler);
+    expect(exitSpy).toHaveBeenCalledTimes(1);
+    expect(exitSpy).toHaveBeenCalledWith(0);
+
+    onceSpy.mockRestore();
+    offSpy.mockRestore();
+    exitSpy.mockRestore();
+  });
 });

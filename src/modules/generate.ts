@@ -697,6 +697,12 @@ export const generateAppsScriptTypes = async ({
   quiet?: boolean;
   diagnostics?: DiagnosticsOption;
   strict?: boolean;
+  /**
+   * When `true`, omits the deprecated `[key: string]` index signature from `_AppsScriptRun`.
+   * Deprecation notice (`v1.0.0`): `false` (the `v0.x` default) is deprecated and will
+   * change to `true` in `v1.0.0`.
+   * @default false
+   */
   strictRunTypes?: boolean;
   check?: boolean;
 }) => {

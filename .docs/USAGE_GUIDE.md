@@ -549,14 +549,22 @@ type JsonString<T> = string & { [__brand]: T };
 
 ```ts
 interface GenerateOptions {
-  project: string;      // プロジェクトルートパス
-  srcDir: string;       // GAS ソースディレクトリ（デフォルト: 'server'）
-  outDir: string;       // 出力ディレクトリ（デフォルト: 'types'）
-  outputFile: string;   // 出力ファイル名（デフォルト: 'appsscript.ts'）
-  watch: boolean;       // ファイル監視モード
-  cache?: boolean;      // 生成キャッシュの有効/無効
+  project: string;        // プロジェクトルートパス
+  srcDir: string;         // GAS ソースディレクトリ（デフォルト: 'server'）
+  outDir: string;         // 出力ディレクトリ（デフォルト: 'types'）
+  outputFile: string;     // 出力ファイル名（デフォルト: 'appsscript.ts'）
+  watch: boolean;         // ファイル監視モード
+  cache?: boolean;        // 生成キャッシュの有効/無効
+  diagnostics?: DiagnosticsOption; // 静的 RPC 境界診断設定（デフォルト: 'warn'）
+  strict?: boolean;       // 診断警告をエラー扱い（デフォルト: false）
+  strictRunTypes?: boolean; // _AppsScriptRun から [key: string] を除外（v0.x 既定 false は非推奨、v1.0.0 で既定 true 予定）
+  check?: boolean;        // ファイルを書き換えず最新性のみ検査（デフォルト: false）
 }
 ```
+
+> **`v1.0.0` 移行予定（非推奨予告）:**
+> - `strictRunTypes: false`（`v0.x` 既定）は非推奨です。`v1.0.0` で `strictRunTypes: true` が既定となるため、事前に `gasnuki.config.ts` で `strictRunTypes: true` を設定しておくことを推奨します。
+> - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出しは `v0.x` で非推奨です。`v1.0.0` で撤廃され、純粋な `Promise<void>` 解決・失敗時 reject に移行します（終了コード制御は CLI 層に集約）。
 
 #### `UserConfig`
 

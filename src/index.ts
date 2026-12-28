@@ -30,14 +30,16 @@ export interface GenerateOptions {
   /**
    * When `true`, omits the legacy `[key: string]` index signature from `_AppsScriptRun`
    * so calling undefined server functions is caught at compile time.
-   * Defaults to `false` in `v0.x` (deprecated) and will become the default in `v1.0.0`.
+   *
+   * Deprecation notice (`v1.0.0`): Leaving `strictRunTypes` as `false` (the `v0.x` default)
+   * is deprecated and will change to `true` by default in `v1.0.0`.
    * @default false
    */
   strictRunTypes?: boolean;
   check?: boolean;
 }
 
-export const generateTypes = async ({
+const executeGenerateTypes = async ({
   project,
   srcDir,
   outDir,
@@ -48,18 +50,17 @@ export const generateTypes = async ({
   strict,
   strictRunTypes,
   check,
-}: GenerateOptions) => {
+}: GenerateOptions): Promise<0 | 1 | null> => {
   if (watch && check) {
     consola.error("Options '--watch' and '--check' cannot be used together.");
-    process.exit(1);
-    return;
+    return 1;
   }
 
   if (cache === false) {
     consola.info('Generation cache is disabled');
   }
 
-  let hasValidationError = false;
+  let hasError = false;
 
   const runGeneration = async (triggeredBy?: string) => {
     const reason = triggeredBy ? ` (${triggeredBy})` : '';
@@ -92,12 +93,13 @@ export const generateTypes = async ({
       }
     } catch (e) {
       if (e instanceof GasnukiValidationError) {
-        hasValidationError = true;
+        hasError = true;
         return;
       }
-      consola.error(`Type generation failed: ${(e as Error).message}`, e);
-      if (check) {
-        hasValidationError = true;
+      const message = e instanceof Error ? e.message : String(e);
+      consola.error(`Type generation failed: ${message}`, e);
+      if (!watch) {
+        hasError = true;
       }
     }
   };
@@ -124,20 +126,49 @@ export const generateTypes = async ({
 
     watcher.on('ready', async () => {
       console.log('...waiting...');
-      watcher.on('all', async (event, path) => {
-        consola.info(`Watcher is called triggered on ${event}: ${path}`);
-        await eventHandler(path, event);
+      watcher.on('all', async (event, filePath) => {
+        consola.info(`Watcher is called triggered on ${event}: ${filePath}`);
+        await eventHandler(filePath, event);
       });
     });
 
-    for (const signal of ['SIGINT', 'SIGTERM']) {
-      process.on(signal, async () => {
-        await watcher.close();
-        consola.info('Watcher is closed.');
-        process.exit(0);
-      });
+    const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
+    let isClosing = false;
+    const handleSignal = async () => {
+      if (isClosing) {
+        return;
+      }
+      isClosing = true;
+      for (const s of signals) {
+        process.off(s, handleSignal);
+      }
+      await watcher.close();
+      consola.info('Watcher is closed.');
+      process.exit(0);
+    };
+
+    for (const signal of signals) {
+      process.once(signal, handleSignal);
     }
-  } else {
-    process.exit(hasValidationError ? 1 : 0);
+
+    return null;
+  }
+
+  return hasError ? 1 : 0;
+};
+
+/**
+ * Generates or validates Google Apps Script client-side type definitions.
+ *
+ * @remarks
+ * Deprecation notice (`v1.0.0`): Implicit `process.exit()` calls inside `generateTypes()`
+ * are deprecated in `v0.x` and will be removed in `v1.0.0`, where this function will
+ * resolve cleanly as `Promise<void>` on success and reject on failure (leaving exit code
+ * handling exclusively to the CLI layer).
+ */
+export const generateTypes = async (options: GenerateOptions) => {
+  const exitCode = await executeGenerateTypes(options);
+  if (exitCode !== null) {
+    process.exit(exitCode);
   }
 };

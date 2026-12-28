@@ -347,6 +347,13 @@ export default defineConfig({
 
 By default, `@ciderjs/gasnuki/vite` also runs once during `vite build` (`buildStart`). Configure it with `build: true | 'generate' | 'check' | false` (use `build: false` for `serve`-only behavior).
 
+### Upcoming `v1.0.0` Changes (Deprecations in `v0.9.x`)
+
+The following `v0.x` behaviors are deprecated and will change in `v1.0.0`:
+
+- **`strictRunTypes` default (`false` → `true`)**: The legacy `[key: string]` index signature on `_AppsScriptRun` will be removed by default so undefined server function calls fail at compile time. Enable `strictRunTypes: true` in `gasnuki.config.ts` (or `--strict-run-types`) ahead of time to verify compatibility.
+- **Programmatic `generateTypes()` implicit `process.exit()`**: In `v0.x`, `generateTypes()` calls `process.exit(0 | 1)` when `watch: false`. In `v1.0.0`, `generateTypes()` will resolve as a pure `Promise<void>` and reject on failure, leaving process exit handling exclusively to the CLI.
+
 ## Contributing
 
 Bug reports and pull requests are welcome. Please use the `issues` or `pull requests` section.
