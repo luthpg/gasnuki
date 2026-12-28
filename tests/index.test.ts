@@ -349,9 +349,15 @@ describe('generateTypes', () => {
     exitSpy.mockRestore();
   });
 
-  it('watch=true で SIGINT/SIGTERM は process.once で登録され、多重発火でも watcher.close() は 1 回だけ実行される', async () => {
+  it('watch=true で SIGINT/SIGTERM は process.once で登録され、close 待機中も追加シグナルを抑止しつつ watcher.close() は 1 回だけ実行される', async () => {
     const { watch } = await import('chokidar');
-    const mockClose = vi.fn().mockResolvedValue(undefined);
+    let resolveClose: () => void = () => {};
+    const mockClose = vi.fn(
+      () =>
+        new Promise<void>((resolve) => {
+          resolveClose = resolve;
+        }),
+    );
     const mockWatcher = {
       on: vi.fn().mockReturnThis(),
       close: mockClose,
@@ -366,6 +372,9 @@ describe('generateTypes', () => {
       registeredHandlers.set(event, listener);
       return process;
     }) as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as any);
     const offSpy = vi
       .spyOn(process, 'off')
       .mockImplementation((() => process) as any);
@@ -383,8 +392,14 @@ describe('generateTypes', () => {
     expect(sigintHandler).toBeDefined();
     expect(sigtermHandler).toBeDefined();
 
-    // SIGINT と SIGTERM が連続発火しても watcher.close() は 1 回のみ
-    await Promise.all([sigintHandler?.(), sigtermHandler?.()]);
+    // SIGINT と SIGTERM が連続発火しても watcher.close() は 1 回のみ、かつ close 完了まで抑止リスナーが維持される
+    const closingPromise = Promise.all([sigintHandler?.(), sigtermHandler?.()]);
+    expect(onSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
+    expect(onSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+    expect(exitSpy).not.toHaveBeenCalled();
+
+    resolveClose();
+    await closingPromise;
 
     expect(mockClose).toHaveBeenCalledTimes(1);
     expect(offSpy).toHaveBeenCalledWith('SIGINT', sigintHandler);
@@ -393,6 +408,50 @@ describe('generateTypes', () => {
     expect(exitSpy).toHaveBeenCalledWith(0);
 
     onceSpy.mockRestore();
+    onSpy.mockRestore();
+    offSpy.mockRestore();
+    exitSpy.mockRestore();
+  });
+
+  it('watch=true で watcher.close() が失敗した場合はエラーログ出力のうえ終了コード 1 で終了する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    const mockClose = vi.fn().mockRejectedValueOnce(new Error('close failed'));
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      close: mockClose,
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const registeredHandlers = new Map<string, () => Promise<void>>();
+    const onceSpy = vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => Promise<void>,
+    ) => {
+      registeredHandlers.set(event, listener);
+      return process;
+    }) as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation((() => process) as any);
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
+
+    await generateTypes({ ...baseOptions, watch: true });
+    await registeredHandlers.get('SIGINT')?.();
+
+    expect(consola.error).toHaveBeenCalledWith(
+      'Failed to close watcher: close failed',
+      expect.any(Error),
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    onceSpy.mockRestore();
+    onSpy.mockRestore();
     offSpy.mockRestore();
     exitSpy.mockRestore();
   });

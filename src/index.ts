@@ -134,6 +134,7 @@ const executeGenerateTypes = async ({
 
     const signals: NodeJS.Signals[] = ['SIGINT', 'SIGTERM'];
     let isClosing = false;
+    const ignoreSignal = () => {};
     const handleSignal = async () => {
       if (isClosing) {
         return;
@@ -141,10 +142,23 @@ const executeGenerateTypes = async ({
       isClosing = true;
       for (const s of signals) {
         process.off(s, handleSignal);
+        process.on(s, ignoreSignal);
       }
-      await watcher.close();
-      consola.info('Watcher is closed.');
-      process.exit(0);
+      try {
+        await watcher.close();
+        consola.info('Watcher is closed.');
+        for (const s of signals) {
+          process.off(s, ignoreSignal);
+        }
+        process.exit(0);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        consola.error(`Failed to close watcher: ${message}`, error);
+        for (const s of signals) {
+          process.off(s, ignoreSignal);
+        }
+        process.exit(1);
+      }
     };
 
     for (const signal of signals) {
