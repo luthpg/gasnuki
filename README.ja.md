@@ -2,7 +2,7 @@
 
 [![README-en](https://img.shields.io/badge/English-blue?logo=ReadMe)](./README.md)
 [![Docs](https://img.shields.io/badge/公式ドキュメント-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.52%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.78%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -262,6 +262,41 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 // import superjson from 'superjson';
 // import { createSerializer } from '@ciderjs/gasnuki/json';
 // export const serializer = createSerializer(superjson);
+```
+
+#### ローカル Mock 境界チェック（`validateBoundary`）
+
+GAS 本番の `google.script.run` では、生の `Date`・`Function`・循環参照などを引数に渡すとクライアント側で同期 `TypeError` になり、戻り値に含めるとエラーを出さず丸ごと `null` になります。`getPromisedServerScripts` は `mockupFunctions` 実行時（ローカル開発・テスト環境のみ）に既定で `validateBoundary: 'warn'` を有効にしており、型チェックをすり抜ける余剰プロパティや循環参照、モック戻り値の生 `Date` を事前に警告します（本番 GAS 実行時は一切動作しません）。
+
+```ts
+export const gas = getPromisedServerScripts<ServerScripts>({
+  mockupFunctions,
+  parseJson: true,
+  // 'warn'（既定） | 'error'（TypeError で reject） | 'off'（無効化）
+  validateBoundary: 'warn',
+});
+```
+
+> **補足（`parseJson: true` 時に復元済みオブジェクトを返すモックについて）:** `mockupFunctions` の型定義では、シリアライズ済みの `JsonString<T>` と復元済みオブジェクト（`UnwrapJson<R>`）の両方を戻り値として許容しています。ただし `validateBoundary` はデシリアライズ前の生戻り値を検査するため、本番 GAS 関数がシリアライズ済み文字列を返していても、モックが `Date` 等を含む復元済みオブジェクトを直接返すと警告が出ます（`'error'` 時は reject）。本番と同じ通信形式で検証したい場合は、モックでも設定したシリアライザ（既定は `serialize()`、`serializer: taggedSerializer` やカスタムシリアライザ指定時はその `serialize()`）でシリアライズした値を返し、手軽な復元済みオブジェクト返却のまま警告を止めたい場合は `validateBoundary: 'off'` を指定してください。
+
+#### 双方向（引数＋戻り値）シリアライズパターン
+
+クライアントからサーバーへ `Date` や `Set` などを渡す場合は、引数型を `JsonString<T>` として明示的に `serialize()` / `deserialize()`（または `taggedSerializer`）を使います。これにより、`google.script.run` の引数制約と戻り値制約の両方を安全に通過できます。
+
+```ts
+// サーバー側 (Apps Script)
+import { deserialize, type JsonString, serialize } from '@ciderjs/gasnuki/json';
+
+export function searchEvents(payload: JsonString<{ from: Date; to: Date }>) {
+  const { from, to } = deserialize(payload);
+  return serialize({ fetchedAt: new Date(), from, to });
+}
+
+// クライアント側（戻り値は parseJson: true で自動復元）
+import { serialize } from '@ciderjs/gasnuki/json';
+const result = await gas.searchEvents(
+  serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
+);
 ```
 
 ### 静的 RPC 境界診断 & CI 最新性検証（`--check` / `--strict`）
