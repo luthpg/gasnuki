@@ -981,7 +981,11 @@ export function useEntries(
     const pkgContents = new Map<string, string>([
       [
         `${projectPath}/node_modules/dual-js-pkg/package.json`,
-        JSON.stringify({ name: 'dual-js-pkg', exports: { '.': './index.js' } }),
+        JSON.stringify({
+          name: 'dual-js-pkg',
+          type: 'module',
+          exports: { '.': './index.js' },
+        }),
       ],
       [
         `${projectPath}/node_modules/dual-mjs-pkg/package.json`,
@@ -992,7 +996,11 @@ export function useEntries(
       ],
       [
         `${projectPath}/node_modules/js-only-pkg/package.json`,
-        JSON.stringify({ name: 'js-only-pkg', exports: { '.': './index.js' } }),
+        JSON.stringify({
+          name: 'js-only-pkg',
+          type: 'module',
+          exports: { '.': './index.js' },
+        }),
       ],
     ]);
     (existsSync as Mock).mockImplementation((p: string) => {
