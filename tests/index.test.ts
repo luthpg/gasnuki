@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GenerateOptions, generateTypes } from '../src/index';
 
 // consola, chokidarのモック
-vi.mock('consola', () => ({ consola: { info: vi.fn(), error: vi.fn() } }));
+vi.mock('consola', () => ({
+  consola: { info: vi.fn(), error: vi.fn(), success: vi.fn() },
+}));
 vi.mock('chokidar', () => ({
   default: {
     watch: vi.fn(() => ({
@@ -45,29 +47,33 @@ describe('generateTypes', () => {
     vi.restoreAllMocks();
   });
 
-  it('watch=falseで正常に完了する', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+  it('watch=falseでprocess.exitを呼ばずにPromise<void>で正常に完了する', async () => {
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
     await expect(
       generateTypes({ ...baseOptions, watch: false }),
-    ).rejects.toThrow('process.exit');
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    ).resolves.toBeUndefined();
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
   it('watch=trueでwatcherが起動する', async () => {
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-    // SIGINT/SIGTERMのリスナーを一時的に無効化
-    const onSpy = vi
-      .spyOn(process, 'on')
+    const { consola } = await import('consola');
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
+    const onceSpy = vi
+      .spyOn(process, 'once')
       .mockImplementation(() => process as any);
     await generateTypes({ ...baseOptions, watch: true });
-    expect(onSpy).toHaveBeenCalled();
+    expect(consola.success).toHaveBeenCalled();
+    expect(consola.error).not.toHaveBeenCalled();
+    expect(onceSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
+    expect(onceSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
-    onSpy.mockRestore();
+    onceSpy.mockRestore();
   });
 
   it('GenerateOptions型のテスト', () => {
@@ -76,17 +82,18 @@ describe('generateTypes', () => {
     expect(opts.watch).toBe(false);
   });
 
-  it('generateAppsScriptTypesで例外時にconsola.errorが呼ばれる', async () => {
+  it('generateAppsScriptTypesで例外時にconsola.errorが呼ばれrejectされる', async () => {
     const { generateAppsScriptTypes } = await import('../src/modules/generate');
     (generateAppsScriptTypes as any).mockRejectedValueOnce(new Error('fail'));
     const { consola } = await import('consola');
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
     await expect(
       generateTypes({ ...baseOptions, watch: false }),
-    ).rejects.toThrow('process.exit');
+    ).rejects.toThrow('fail');
     expect(consola.error).toHaveBeenCalled();
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
@@ -94,19 +101,11 @@ describe('generateTypes', () => {
     const { watch } = await import('chokidar');
     const { resolve } = await import('node:path');
 
-    // process.exitをモックして無限ループを防ぐ
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-    const onSpy = vi
-      .spyOn(process, 'on')
+    const onceSpy = vi
+      .spyOn(process, 'once')
       .mockImplementation(() => process as any);
 
-    try {
-      await generateTypes({ ...baseOptions, watch: true });
-    } catch {
-      // process.exitが呼ばれることを期待
-    }
+    await generateTypes({ ...baseOptions, watch: true });
 
     expect(resolve).toHaveBeenCalledWith('/project', 'src');
     expect(watch).toHaveBeenCalledWith(
@@ -118,8 +117,7 @@ describe('generateTypes', () => {
       }),
     );
 
-    exitSpy.mockRestore();
-    onSpy.mockRestore();
+    onceSpy.mockRestore();
   });
 
   it('初期生成時のエラーハンドリング', async () => {
@@ -131,40 +129,24 @@ describe('generateTypes', () => {
       new Error('Initial generation failed'),
     );
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-
-    try {
-      await generateTypes({ ...baseOptions, watch: false });
-    } catch {
-      // process.exitが呼ばれることを期待
-    }
+    await expect(
+      generateTypes({ ...baseOptions, watch: false }),
+    ).rejects.toThrow('Initial generation failed');
 
     expect(consola.error).toHaveBeenCalledWith(
       'Type generation failed: Initial generation failed',
       expect.any(Error),
     );
-
-    exitSpy.mockRestore();
   });
 
   it('パスが正しく正規化される（Windowsパス）', async () => {
     const { watch } = await import('chokidar');
 
-    // process.exitをモック
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-    const onSpy = vi
-      .spyOn(process, 'on')
+    const onceSpy = vi
+      .spyOn(process, 'once')
       .mockImplementation(() => process as any);
 
-    try {
-      await generateTypes({ ...baseOptions, watch: true });
-    } catch {
-      // process.exitが呼ばれることを期待
-    }
+    await generateTypes({ ...baseOptions, watch: true });
 
     // resolveが呼ばれた後のパスが正規化されることを確認
     expect(watch).toHaveBeenCalledWith(
@@ -172,57 +154,31 @@ describe('generateTypes', () => {
       expect.any(Object),
     );
 
-    exitSpy.mockRestore();
-    onSpy.mockRestore();
+    onceSpy.mockRestore();
   });
 
   it('consola.infoが適切に呼ばれる', async () => {
     const { consola } = await import('consola');
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-
-    try {
-      await generateTypes({ ...baseOptions, watch: false });
-    } catch {
-      // process.exitが呼ばれることを期待
-    }
+    await generateTypes({ ...baseOptions, watch: false });
 
     expect(consola.info).toHaveBeenCalledWith('Generating AppsScript types...');
     expect(consola.info).toHaveBeenCalledWith('Type generation complete.');
-
-    exitSpy.mockRestore();
   });
 
   it('watch=trueでconsola.infoが適切に呼ばれる', async () => {
     const { consola } = await import('consola');
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-    const onSpy = vi
-      .spyOn(process, 'on')
+    const onceSpy = vi
+      .spyOn(process, 'once')
       .mockImplementation(() => process as any);
 
-    try {
-      await generateTypes({ ...baseOptions, watch: true });
-    } catch {
-      // process.exitが呼ばれることを期待
-    }
+    await generateTypes({ ...baseOptions, watch: true });
 
     // watch=trueのときは "Generating..." は表示されない
     expect(consola.info).not.toHaveBeenCalledWith(
       'Generating AppsScript types...',
     );
-    // 代わりにログ出力されない、もしくは完了ログが info ではなく success で出力されるので、
-    // index.ts の実装に合わせて検証を修正
-
-    // index.ts:
-    // if (watch) consola.success(`Generated AppsScript types${reason}.`);
-    // else consola.info('Type generation complete.');
-
-    // なので、watch=trueでは 'Type generation complete.' は呼ばれない
     expect(consola.info).not.toHaveBeenCalledWith('Type generation complete.');
 
     // Watch開始ログは出力される
@@ -230,8 +186,7 @@ describe('generateTypes', () => {
       expect.stringContaining('Watching for changes in'),
     );
 
-    exitSpy.mockRestore();
-    onSpy.mockRestore();
+    onceSpy.mockRestore();
   });
 
   it('watch=trueでファイル変更時に再生成が実行される', async () => {
@@ -255,11 +210,8 @@ describe('generateTypes', () => {
     };
     (watch as any).mockReturnValue(mockWatcher);
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
-    const onSpy = vi
-      .spyOn(process, 'on')
+    const onceSpy = vi
+      .spyOn(process, 'once')
       .mockImplementation(() => process as any);
 
     // 1回目の呼び出し
@@ -275,11 +227,10 @@ describe('generateTypes', () => {
     // 2回目の呼び出しを確認
     expect(generateAppsScriptTypes).toHaveBeenCalledTimes(2);
 
-    exitSpy.mockRestore();
-    onSpy.mockRestore();
+    onceSpy.mockRestore();
   });
 
-  it('check=true または strict=true で GasnukiValidationError が発生した場合は終了コード 1 で終了する', async () => {
+  it('check=true または strict=true で GasnukiValidationError が発生した場合は process.exit を呼ばず reject する', async () => {
     const { generateAppsScriptTypes } = await import('../src/modules/generate');
     const { GasnukiValidationError } = await import(
       '../src/modules/diagnostics'
@@ -288,68 +239,68 @@ describe('generateTypes', () => {
       new GasnukiValidationError('check failed', 'check'),
     );
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
 
     await expect(
       generateTypes({ ...baseOptions, check: true }),
-    ).rejects.toThrow('process.exit');
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    ).rejects.toThrow(GasnukiValidationError);
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
-  it('check=true で一般例外（例: EISDIR）が発生した場合も終了コード 1 で終了する', async () => {
+  it('check=true で一般例外（例: EISDIR）が発生した場合も process.exit を呼ばず reject する', async () => {
     const { generateAppsScriptTypes } = await import('../src/modules/generate');
     (generateAppsScriptTypes as any).mockRejectedValueOnce(
       new Error('EISDIR: illegal operation on a directory, read'),
     );
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
 
     await expect(
       generateTypes({ ...baseOptions, check: true }),
-    ).rejects.toThrow('process.exit');
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    ).rejects.toThrow('EISDIR');
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
-  it('watch=true と check=true の併用はエラーログを出して終了コード 1 で終了する', async () => {
+  it('watch=true と check=true の併用はエラーログを出して process.exit を呼ばず reject する', async () => {
     const { consola } = await import('consola');
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
 
     await expect(
       generateTypes({ ...baseOptions, watch: true, check: true }),
-    ).rejects.toThrow('process.exit');
+    ).rejects.toThrow('--watch');
     expect(consola.error).toHaveBeenCalledWith(
       expect.stringContaining('--watch'),
     );
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
-  it('通常生成（watch=false, check=false）で予期せぬ例外が発生した場合も終了コード 1 で終了する', async () => {
+  it('通常生成（watch=false, check=false）で予期せぬ例外が発生した場合も process.exit を呼ばず reject する', async () => {
     const { generateAppsScriptTypes } = await import('../src/modules/generate');
     (generateAppsScriptTypes as any).mockRejectedValueOnce(
       new Error('Unexpected filesystem error'),
     );
 
-    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
-      throw new Error('process.exit');
-    });
+    const exitSpy = vi
+      .spyOn(process, 'exit')
+      .mockImplementation((() => undefined) as any);
 
     await expect(
       generateTypes({ ...baseOptions, watch: false, check: false }),
-    ).rejects.toThrow('process.exit');
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    ).rejects.toThrow('Unexpected filesystem error');
+    expect(exitSpy).not.toHaveBeenCalled();
     exitSpy.mockRestore();
   });
 
-  it('watch=true で SIGINT/SIGTERM は process.once で登録され、close 待機中も追加シグナルを抑止しつつ watcher.close() は 1 回だけ実行される', async () => {
+  it('watch=true で SIGINT/SIGTERM は process.once で登録され、close 待機中も追加シグナルを抑止しつつ process.exit を呼ばず watcher.close() を 1 回だけ実行する', async () => {
     const { watch } = await import('chokidar');
     let resolveClose: () => void = () => {};
     const mockClose = vi.fn(
@@ -417,8 +368,7 @@ describe('generateTypes', () => {
     expect(offSpy).toHaveBeenCalledWith('SIGTERM', sigtermHandler);
     expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
     expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
-    expect(exitSpy).toHaveBeenCalledTimes(1);
-    expect(exitSpy).toHaveBeenCalledWith(0);
+    expect(exitSpy).not.toHaveBeenCalled();
 
     onceSpy.mockRestore();
     onSpy.mockRestore();
@@ -426,7 +376,7 @@ describe('generateTypes', () => {
     exitSpy.mockRestore();
   });
 
-  it('watch=true で watcher.close() が失敗した場合はエラーログ出力のうえ終了コード 1 で終了する', async () => {
+  it('watch=true で watcher.close() が失敗した場合はエラーログを出力し、process.exit を呼ばず抑止リスナーを解除する', async () => {
     const { watch } = await import('chokidar');
     const { consola } = await import('consola');
     const mockClose = vi.fn().mockRejectedValueOnce(new Error('close failed'));
@@ -454,18 +404,170 @@ describe('generateTypes', () => {
       .spyOn(process, 'exit')
       .mockImplementation((() => undefined) as any);
 
-    await generateTypes({ ...baseOptions, watch: true });
+    const onWatchCloseError = vi.fn();
+
+    await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
     await registeredHandlers.get('SIGINT')?.();
+
+    const ignoreSigint = onSpy.mock.calls.find(
+      ([event]) => event === 'SIGINT',
+    )?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(
+      ([event]) => event === 'SIGTERM',
+    )?.[1];
 
     expect(consola.error).toHaveBeenCalledWith(
       'Failed to close watcher: close failed',
       expect.any(Error),
     );
-    expect(exitSpy).toHaveBeenCalledWith(1);
+    expect(onWatchCloseError).toHaveBeenCalledWith(expect.any(Error));
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
+    expect(exitSpy).not.toHaveBeenCalled();
 
     onceSpy.mockRestore();
     onSpy.mockRestore();
     offSpy.mockRestore();
     exitSpy.mockRestore();
+  });
+
+  it('watch=true で非同期 watcher error イベントを捕捉し consola.error で記録する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    let errorHandler: ((error: unknown) => void) | undefined;
+    const mockWatcher = {
+      on: vi.fn((event: string, listener: (...args: any[]) => void) => {
+        if (event === 'error') {
+          errorHandler = listener;
+        }
+        return mockWatcher;
+      }),
+      close: vi.fn(),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+    const onceSpy = vi
+      .spyOn(process, 'once')
+      .mockImplementation(() => process as any);
+
+    await generateTypes({ ...baseOptions, watch: true });
+    expect(errorHandler).toBeTypeOf('function');
+
+    const watcherErr = new Error('EMFILE');
+    expect(() => errorHandler?.(watcherErr)).not.toThrow();
+    expect(consola.error).toHaveBeenCalledWith(
+      'Watcher error: EMFILE',
+      watcherErr,
+    );
+
+    onceSpy.mockRestore();
+  });
+
+  it('onWatchCloseError 自体が例外を投げても未処理拒否にせずエラーログを記録しリスナーを解除する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      close: vi.fn().mockRejectedValueOnce(new Error('close failed')),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const registeredHandlers = new Map<string, () => Promise<void>>();
+    const onceSpy = vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => Promise<void>,
+    ) => {
+      registeredHandlers.set(event, listener);
+      return process;
+    }) as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation((() => process) as any);
+
+    const callbackErr = new Error('callback boom');
+    const onWatchCloseError = vi.fn(() => {
+      throw callbackErr;
+    });
+
+    await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
+    await expect(registeredHandlers.get('SIGINT')?.()).resolves.toBeUndefined();
+
+    expect(consola.error).toHaveBeenCalledWith(
+      'onWatchCloseError callback failed: callback boom',
+      callbackErr,
+    );
+    const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(([s]) => s === 'SIGTERM')?.[1];
+    expect(ignoreSigint).toBeTypeOf('function');
+    expect(ignoreSigterm).toBeTypeOf('function');
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
+
+    onceSpy.mockRestore();
+    onSpy.mockRestore();
+    offSpy.mockRestore();
+  });
+
+  it('非同期 onWatchCloseError が reject しても未処理拒否にせずエラーログを記録しリスナーを解除する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      close: vi.fn().mockRejectedValueOnce(new Error('close failed')),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const registeredHandlers = new Map<string, () => Promise<void>>();
+    const onceSpy = vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => Promise<void>,
+    ) => {
+      registeredHandlers.set(event, listener);
+      return process;
+    }) as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation((() => process) as any);
+
+    let releasedBeforeCallback = false;
+    const asyncCallbackErr = new Error('async callback boom');
+    const onWatchCloseError = vi.fn(async () => {
+      const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+      const ignoreSigterm = onSpy.mock.calls.find(
+        ([s]) => s === 'SIGTERM',
+      )?.[1];
+      releasedBeforeCallback =
+        offSpy.mock.calls.some(
+          ([s, fn]) => s === 'SIGINT' && fn === ignoreSigint,
+        ) &&
+        offSpy.mock.calls.some(
+          ([s, fn]) => s === 'SIGTERM' && fn === ignoreSigterm,
+        );
+      throw asyncCallbackErr;
+    });
+
+    await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
+    await expect(registeredHandlers.get('SIGINT')?.()).resolves.toBeUndefined();
+
+    const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(([s]) => s === 'SIGTERM')?.[1];
+    expect(ignoreSigint).toBeTypeOf('function');
+    expect(ignoreSigterm).toBeTypeOf('function');
+    expect(releasedBeforeCallback).toBe(true);
+    expect(consola.error).toHaveBeenCalledWith(
+      'onWatchCloseError callback failed: async callback boom',
+      asyncCallbackErr,
+    );
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
+
+    onceSpy.mockRestore();
+    onSpy.mockRestore();
+    offSpy.mockRestore();
   });
 });

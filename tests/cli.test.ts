@@ -265,7 +265,7 @@ describe('cli', () => {
     expect(mockDescription).toHaveBeenCalled();
     expect(mockVersion).toHaveBeenCalled();
     expect(mockAction).toHaveBeenCalled();
-    expect(mockOption).toHaveBeenCalledTimes(12);
+    expect(mockOption).toHaveBeenCalledTimes(13);
     expect(mockParseAsync).toHaveBeenCalledWith(process.argv);
   });
 
@@ -347,6 +347,46 @@ describe('cli', () => {
 
     const callArg = (generateTypes as any).mock.calls[0][0];
     expect(callArg.diagnostics).toBe(false);
+  });
+
+  it('--no-strict-run-types が明示された場合は fileConfig.strictRunTypes を上書きすること', async () => {
+    const { Command } = await import('commander');
+    const { loadConfig } = await import('../src/modules/config');
+    const { generateTypes } = await import('../src/index');
+    // @ts-expect-error mockOpts is exposed
+    const { mockOpts } = await import('commander');
+
+    (loadConfig as any).mockResolvedValue({
+      strictRunTypes: true,
+    });
+    mockOpts.mockReturnValue({
+      project: '/p',
+      watch: false,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      check: false,
+      strict: false,
+      strictRunTypes: false,
+      diagnostics: true,
+    });
+
+    const command = new Command();
+    (command as any).options = [
+      ...command.options,
+      {
+        attributeName: () => 'strictRunTypes',
+        defaultValue: true,
+      },
+    ];
+    command.getOptionValueSource = vi.fn((key: string) =>
+      key === 'strictRunTypes' ? 'cli' : 'default',
+    );
+
+    await parseArgs(command);
+
+    const callArg = (generateTypes as any).mock.calls[0][0];
+    expect(callArg.strictRunTypes).toBe(false);
   });
 
   it('--check 実行時に設定ファイルの読み込みに失敗した場合は generateTypes を呼ばず終了コード 1 で終了する', async () => {

@@ -2,7 +2,7 @@
 
 [![README-en](https://img.shields.io/badge/English-blue?logo=ReadMe)](./README.md)
 [![Docs](https://img.shields.io/badge/公式ドキュメント-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-92%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.95%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -316,15 +316,33 @@ npx @ciderjs/gasnuki --check --strict
 # 診断を無効化する場合
 npx @ciderjs/gasnuki --no-diagnostics
 
-# google.script.run から従来の任意キー型を除外し、関数名の打ち間違いをコンパイル時に検知する
-npx @ciderjs/gasnuki --strict-run-types
+# 移行互換のため従来の任意キー型 [key: string] を残す場合（オプトアウト）
+npx @ciderjs/gasnuki --no-strict-run-types
 ```
 
 ### クライアント側グローバル型定義（`google.script.host` / `strictRunTypes`）
 
 生成ファイルには、型チェックを維持したまま（`// @ts-nocheck` なし）Linter・Formatter 向けのファイル単位 ignore 宣言（`biome-ignore-all`、`eslint-disable`、`oxlint-disable`）を冒頭に出力します。また、`google.script.run` に加えて `google.script.host`（`close`、`origin`、`setHeight`、`setWidth`、`editor.focus`）、`google.script.url`、`google.script.history` の型定義と各 API の対応環境を示す TSDoc を同梱しているため、`@types/google.script.client-side` の別途導入は不要です（併用するとグローバル型定義が競合する場合があります）。
 
-`gasnuki.config.ts` で `strictRunTypes: true`（または CLI の `--strict-run-types`）を指定すると、`_AppsScriptRun` から従来の `[key: string]` を除外でき、未定義のサーバー関数呼び出しをコンパイル時に検知できます（`v0.x` の既定値 `false` は非推奨で、`v1.0.0` で厳格型を既定にする予定です）。また、明示的な `any` を排除するため `withSuccessHandler` / `withFailureHandler` の第 2 引数（`userObject`）の既定型は `unknown` としています。`userObject` のプロパティを参照する場合は、型引数または引数注釈（例: `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`）を指定してください。
+`v1.0.0` から `strictRunTypes` は既定で `true` となり、`_AppsScriptRun` から従来の `[key: string]` が除外されるため、未定義のサーバー関数呼び出しをコンパイル時に検知できます。移行中の互換性維持で任意キー型が必要な場合のみ、`gasnuki.config.ts` で `strictRunTypes: false`（または CLI の `--no-strict-run-types`）を指定してください。また、明示的な `any` を排除するため `withSuccessHandler` / `withFailureHandler` の第 2 引数（`userObject`）の既定型は `unknown` としています。`userObject` のプロパティを参照する場合は、型引数または引数注釈（例: `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`）を指定してください。
+
+#### `google.script.host` を使ったダイアログ・サイドバー開発例
+
+Google スプレッドシート / ドキュメント / スライド / フォームのカスタムダイアログやサイドバーでは、追加の `@types` パッケージを入れずに `getPromisedServerScripts` と `google.script.host` の型定義をそのまま組み合わせて使えます。
+
+```ts
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+import type { ServerScripts } from './types/appsscript';
+
+const gas = getPromisedServerScripts<ServerScripts>({ parseJson: true });
+
+export async function handleSubmit(title: string) {
+  await gas.saveSettings({ title });
+  // カスタムダイアログの高さを調整して閉じる
+  google.script.host.setHeight(320);
+  google.script.host.close();
+}
+```
 
 #### RPC 公開ディレクトリのみを検査対象に絞る運用例
 
@@ -347,12 +365,63 @@ export default defineConfig({
 
 `@ciderjs/gasnuki/vite` はデフォルトで `vite dev`（監視）と `vite build`（`buildStart` で 1 回生成）の両方で動作します。`build: true | 'generate' | 'check' | false` で挙動を切り替えられます（`build: false` で `serve` 専用）。
 
-### `v1.0.0` に向けた非推奨化・移行予定（`v0.9.x` 予告）
+### `gas-client` からの移行
 
-以下の `v0.x` 仕様は非推奨となっており、`v1.0.0` で変更予定です。
+`gas-client` から移行する場合は、次のように書き換えられます。
 
-- **`strictRunTypes` の既定値変更（`false` → `true`）**: `_AppsScriptRun` の任意文字列インデックスシグネチャ `[key: string]` を既定で除外し、未定義サーバー関数の呼び出しをコンパイル時に検知する挙動を標準化します。事前に `gasnuki.config.ts` で `strictRunTypes: true`（CLI は `--strict-run-types`、Vite プラグインで `gasnuki({ strictRunTypes: false })` を明示している場合はその指定も変更または削除）を有効化して互換性を確認しておくことを推奨します。Node API から `generateTypes()` を直接呼ぶ場合は `gasnuki.config.ts` を自動読込しないため、引数オプションに `strictRunTypes: true` を直接指定してください。
-- **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**: `v0.x` では `watch: false` 実行時に `process.exit(0 | 1)` を呼び出し、`watch: true` 実行時も `SIGINT` / `SIGTERM` 受信による監視終了後に `process.exit(0 | 1)` を呼び出していますが、`v1.0.0` では純粋な `Promise<void>` 解決・失敗時 reject へ移行し、プロセス終了制御は CLI 層のみで行う予定です。
+```ts
+// Before (gas-client)
+import { GASClient } from 'gas-client';
+const { serverFunctions } = new GASClient();
+const user = await serverFunctions.getUser(1);
+
+// After (@ciderjs/gasnuki/promise)
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+import type { ServerScripts } from './types/appsscript';
+
+const gas = getPromisedServerScripts<ServerScripts>({
+  parseJson: true,
+  mockupFunctions: {
+    getUser: async (id) => ({ id, name: 'Mock User' }),
+  },
+});
+const user = await gas.getUser(1);
+```
+
+- **クライアント層のゼロ依存**: `@ciderjs/gasnuki/promise` および `@ciderjs/gasnuki/json` は外部依存を持ちません。
+- **自動型生成と静的 RPC 境界診断**: `npx @ciderjs/gasnuki`（または `@ciderjs/gasnuki/vite`）を導入するだけで `ServerScripts` を自動生成し、デプロイ前に `google.script.run` の境界違反を検知できます。
+
+### `v0.x` から `v1.0.0` への移行ガイド
+
+全体の変更履歴は [CHANGELOG.md](https://github.com/luthpg/gasnuki/blob/main/CHANGELOG.md) を参照してください。`v1.0.0` の破壊的変更は次の 2 点です。
+
+1. **`strictRunTypes` の既定値変更（`false` → `true`）**:
+   - `_AppsScriptRun` から任意文字列インデックスシグネチャ `[key: string]` が既定で除外され、未定義サーバー関数の呼び出しやタイポがコンパイルエラーになります。
+   - 意図的に動的キー名で呼び出している箇所は、呼び出し側で明示的にキャストしてください。
+     ```ts
+     (google.script.run as unknown as Record<string, (...args: unknown[]) => void>)[fnName]();
+     ```
+   - 段階移行のため一時的に従来の挙動へ戻す場合は、`gasnuki.config.ts` で `strictRunTypes: false`、CLI で `--no-strict-run-types`、または `generateTypes()` / `gasnuki()` のオプションで `strictRunTypes: false` を指定してください。
+2. **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**:
+   - 非 watch モード（`watch: false`）では成功時に `Promise<void>` で解決し、生成・検証失敗時は `GasnukiValidationError` または `Error` で reject します。
+   - watch モード（`watch: true`）ではオプション不正や同期的な監視起動例外のみ reject し、初期生成・再生成時のエラーや非同期 watcher `error` イベントはログ出力して監視を継続し、監視登録完了後に Promise が解決します。`SIGINT` / `SIGTERM` 時は `watcher.close()` のみを行い `process.exit()` は呼びません（終了失敗を検知したい場合は `onWatchCloseError` を指定できます）。
+   - Node スクリプト側で失敗時にプロセスを終了させたい場合は、呼び出し側で `try / catch` して終了コードを設定してください。
+     ```ts
+     import { generateTypes } from '@ciderjs/gasnuki';
+
+     try {
+       await generateTypes({
+         project: process.cwd(),
+         srcDir: 'server',
+         outDir: 'types',
+         outputFile: 'appsscript.ts',
+         watch: false,
+       });
+     } catch (error) {
+       console.error(error);
+       process.exit(1);
+     }
+     ```
 
 ## コントリビュート
 

@@ -42,6 +42,13 @@ export const parseArgs = async (command: Command) => {
     project: cliOpts.project,
     watch: cliOpts.watch,
     check: cliOpts.check ?? false,
+    ...(cliOpts.watch
+      ? {
+          onWatchCloseError: () => {
+            process.exitCode = 1;
+          },
+        }
+      : {}),
   };
 
   await generateTypes(finalOptions);
@@ -92,7 +99,12 @@ export const runCli = async () => {
     .option(
       '--strict-run-types',
       'Remove legacy index signature from google.script.run for strict method checking',
-      false,
+      true,
+    )
+    .option(
+      '--no-strict-run-types',
+      'Include legacy [key: string] index signature on google.script.run for compatibility',
+      true,
     )
     .option('--diagnostics', 'Enable static RPC boundary diagnostics', true)
     .option(
