@@ -161,14 +161,24 @@ export const generateTypes = async ({
         process.off(s, handleSignal);
         process.on(s, ignoreSignal);
       }
+      let hasCloseError = false;
+      let closeError: unknown;
       try {
         await watcher.close();
         consola.info('Watcher is closed.');
       } catch (error) {
+        hasCloseError = true;
+        closeError = error;
         const message = error instanceof Error ? error.message : String(error);
         consola.error(`Failed to close watcher: ${message}`, error);
+      } finally {
+        for (const s of signals) {
+          process.off(s, ignoreSignal);
+        }
+      }
+      if (hasCloseError) {
         try {
-          await onWatchCloseError?.(error);
+          await onWatchCloseError?.(closeError);
         } catch (callbackError) {
           const callbackMessage =
             callbackError instanceof Error
@@ -178,10 +188,6 @@ export const generateTypes = async ({
             `onWatchCloseError callback failed: ${callbackMessage}`,
             callbackError,
           );
-        }
-      } finally {
-        for (const s of signals) {
-          process.off(s, ignoreSignal);
         }
       }
     };

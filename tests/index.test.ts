@@ -498,8 +498,12 @@ describe('generateTypes', () => {
       'onWatchCloseError callback failed: callback boom',
       callbackErr,
     );
-    expect(offSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
-    expect(offSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+    const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(([s]) => s === 'SIGTERM')?.[1];
+    expect(ignoreSigint).toBeTypeOf('function');
+    expect(ignoreSigterm).toBeTypeOf('function');
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
 
     onceSpy.mockRestore();
     onSpy.mockRestore();
@@ -530,20 +534,37 @@ describe('generateTypes', () => {
       .spyOn(process, 'off')
       .mockImplementation((() => process) as any);
 
+    let releasedBeforeCallback = false;
     const asyncCallbackErr = new Error('async callback boom');
     const onWatchCloseError = vi.fn(async () => {
+      const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+      const ignoreSigterm = onSpy.mock.calls.find(
+        ([s]) => s === 'SIGTERM',
+      )?.[1];
+      releasedBeforeCallback =
+        offSpy.mock.calls.some(
+          ([s, fn]) => s === 'SIGINT' && fn === ignoreSigint,
+        ) &&
+        offSpy.mock.calls.some(
+          ([s, fn]) => s === 'SIGTERM' && fn === ignoreSigterm,
+        );
       throw asyncCallbackErr;
     });
 
     await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
     await expect(registeredHandlers.get('SIGINT')?.()).resolves.toBeUndefined();
 
+    const ignoreSigint = onSpy.mock.calls.find(([s]) => s === 'SIGINT')?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(([s]) => s === 'SIGTERM')?.[1];
+    expect(ignoreSigint).toBeTypeOf('function');
+    expect(ignoreSigterm).toBeTypeOf('function');
+    expect(releasedBeforeCallback).toBe(true);
     expect(consola.error).toHaveBeenCalledWith(
       'onWatchCloseError callback failed: async callback boom',
       asyncCallbackErr,
     );
-    expect(offSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
-    expect(offSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
 
     onceSpy.mockRestore();
     onSpy.mockRestore();
