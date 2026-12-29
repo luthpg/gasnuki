@@ -396,7 +396,18 @@ describe('generateTypes', () => {
     const closingPromise = Promise.all([sigintHandler?.(), sigtermHandler?.()]);
     expect(onSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
     expect(onSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+    const earlyRemovals = offSpy.mock.calls.filter(
+      ([, listener]) => listener !== sigintHandler,
+    );
+    expect(earlyRemovals).toHaveLength(0);
     expect(exitSpy).not.toHaveBeenCalled();
+
+    const ignoreSigint = onSpy.mock.calls.find(
+      ([event]) => event === 'SIGINT',
+    )?.[1];
+    const ignoreSigterm = onSpy.mock.calls.find(
+      ([event]) => event === 'SIGTERM',
+    )?.[1];
 
     resolveClose();
     await closingPromise;
@@ -404,6 +415,8 @@ describe('generateTypes', () => {
     expect(mockClose).toHaveBeenCalledTimes(1);
     expect(offSpy).toHaveBeenCalledWith('SIGINT', sigintHandler);
     expect(offSpy).toHaveBeenCalledWith('SIGTERM', sigtermHandler);
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
     expect(exitSpy).toHaveBeenCalledTimes(1);
     expect(exitSpy).toHaveBeenCalledWith(0);
 

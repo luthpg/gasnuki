@@ -351,7 +351,7 @@ export default defineConfig({
 
 以下の `v0.x` 仕様は非推奨となっており、`v1.0.0` で変更予定です。
 
-- **`strictRunTypes` の既定値変更（`false` → `true`）**: `_AppsScriptRun` の任意文字列インデックスシグネチャ `[key: string]` を既定で除外し、未定義サーバー関数の呼び出しをコンパイル時に検知する挙動を標準化します。事前に `gasnuki.config.ts` で `strictRunTypes: true`（または CLI の `--strict-run-types`）を有効化して互換性を確認しておくことを推奨します。
+- **`strictRunTypes` の既定値変更（`false` → `true`）**: `_AppsScriptRun` の任意文字列インデックスシグネチャ `[key: string]` を既定で除外し、未定義サーバー関数の呼び出しをコンパイル時に検知する挙動を標準化します。事前に `gasnuki.config.ts` で `strictRunTypes: true`（CLI は `--strict-run-types`、Vite プラグインで `gasnuki({ strictRunTypes: false })` を明示している場合はその指定も変更または削除）を有効化して互換性を確認しておくことを推奨します。Node API から `generateTypes()` を直接呼ぶ場合は `gasnuki.config.ts` を自動読込しないため、引数オプションに `strictRunTypes: true` を直接指定してください。
 - **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**: `v0.x` では `watch: false` 実行時に `process.exit(0 | 1)` を呼び出し、`watch: true` 実行時も `SIGINT` / `SIGTERM` 受信による監視終了後に `process.exit(0 | 1)` を呼び出していますが、`v1.0.0` では純粋な `Promise<void>` 解決・失敗時 reject へ移行し、プロセス終了制御は CLI 層のみで行う予定です。
 
 ## コントリビュート

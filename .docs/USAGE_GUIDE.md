@@ -563,7 +563,7 @@ interface GenerateOptions {
 ```
 
 > **`v1.0.0` 移行予定（非推奨予告）:**
-> - `strictRunTypes: false`（`v0.x` 既定）は非推奨です。`v1.0.0` で `strictRunTypes: true` が既定となるため、CLI / Vite 利用者は `gasnuki.config.ts` で、Node API から `generateTypes()` を直接呼ぶ場合は引数オプション（`generateTypes({ ..., strictRunTypes: true })`）で事前に有効化して互換性を確認しておくことを推奨します（`generateTypes()` は `gasnuki.config.ts` を自動読込しません）。
+> - `strictRunTypes: false`（`v0.x` 既定）は非推奨です。`v1.0.0` で `strictRunTypes: true` が既定となるため、CLI / Vite 利用者は `gasnuki.config.ts` で（Vite プラグインの `gasnuki({ strictRunTypes: false })` を明示指定している場合はプラグイン側が優先されるため、その指定も変更または削除してください）、Node API から `generateTypes()` を直接呼ぶ場合は引数オプション（`generateTypes({ ..., strictRunTypes: true })`）で事前に有効化して互換性を確認しておくことを推奨します（`generateTypes()` は `gasnuki.config.ts` を自動読込しません）。
 > - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出し（`watch: false` 完了時および `watch: true` の `SIGINT`/`SIGTERM` 受信時）は `v0.x` で非推奨です。`v1.0.0` で撤廃され、純粋な `Promise<void>` 解決・失敗時 reject に移行します（終了コード制御は CLI 層に集約）。
 
 #### `UserConfig`
