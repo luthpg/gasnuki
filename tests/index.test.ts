@@ -2,7 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type GenerateOptions, generateTypes } from '../src/index';
 
 // consola, chokidarのモック
-vi.mock('consola', () => ({ consola: { info: vi.fn(), error: vi.fn() } }));
+vi.mock('consola', () => ({
+  consola: { info: vi.fn(), error: vi.fn(), success: vi.fn() },
+}));
 vi.mock('chokidar', () => ({
   default: {
     watch: vi.fn(() => ({
@@ -57,6 +59,7 @@ describe('generateTypes', () => {
   });
 
   it('watch=trueでwatcherが起動する', async () => {
+    const { consola } = await import('consola');
     const exitSpy = vi
       .spyOn(process, 'exit')
       .mockImplementation((() => undefined) as any);
@@ -64,6 +67,8 @@ describe('generateTypes', () => {
       .spyOn(process, 'once')
       .mockImplementation(() => process as any);
     await generateTypes({ ...baseOptions, watch: true });
+    expect(consola.success).toHaveBeenCalled();
+    expect(consola.error).not.toHaveBeenCalled();
     expect(onceSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
     expect(onceSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
     expect(exitSpy).not.toHaveBeenCalled();
@@ -399,7 +404,9 @@ describe('generateTypes', () => {
       .spyOn(process, 'exit')
       .mockImplementation((() => undefined) as any);
 
-    await generateTypes({ ...baseOptions, watch: true });
+    const onWatchCloseError = vi.fn();
+
+    await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
     await registeredHandlers.get('SIGINT')?.();
 
     const ignoreSigint = onSpy.mock.calls.find(
@@ -413,6 +420,7 @@ describe('generateTypes', () => {
       'Failed to close watcher: close failed',
       expect.any(Error),
     );
+    expect(onWatchCloseError).toHaveBeenCalledWith(expect.any(Error));
     expect(offSpy).toHaveBeenCalledWith('SIGINT', ignoreSigint);
     expect(offSpy).toHaveBeenCalledWith('SIGTERM', ignoreSigterm);
     expect(exitSpy).not.toHaveBeenCalled();

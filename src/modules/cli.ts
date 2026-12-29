@@ -42,6 +42,13 @@ export const parseArgs = async (command: Command) => {
     project: cliOpts.project,
     watch: cliOpts.watch,
     check: cliOpts.check ?? false,
+    ...(cliOpts.watch
+      ? {
+          onWatchCloseError: () => {
+            process.exitCode = 1;
+          },
+        }
+      : {}),
   };
 
   await generateTypes(finalOptions);

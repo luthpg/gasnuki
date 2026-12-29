@@ -35,13 +35,19 @@ export interface GenerateOptions {
    */
   strictRunTypes?: boolean;
   check?: boolean;
+  /**
+   * Optional callback invoked if closing the file watcher fails during `watch: true` shutdown.
+   * Used by the CLI layer to set a non-zero exit code without calling `process.exit()` in the library.
+   */
+  onWatchCloseError?: (error: unknown) => void;
 }
 
 /**
  * Generates or validates Google Apps Script client-side type definitions.
  *
- * Resolves as `Promise<void>` on success and rejects on failure without calling `process.exit()`.
- * Process exit code handling is left to the caller (or the CLI layer).
+ * - Non-watch mode (`watch: false`): resolves as `Promise<void>` on success and rejects on generation/validation failure.
+ * - Watch mode (`watch: true`): rejects if invalid options (e.g. `watch` + `check`) or watcher startup fail; generation errors during initial/subsequent runs are logged and watching continues, resolving once watchers and signal listeners are registered.
+ * - Never calls `process.exit()`; exit code handling is left to the caller (or the CLI layer, including via `onWatchCloseError`).
  */
 export const generateTypes = async ({
   project,
@@ -54,6 +60,7 @@ export const generateTypes = async ({
   strict,
   strictRunTypes,
   check,
+  onWatchCloseError,
 }: GenerateOptions): Promise<void> => {
   if (watch && check) {
     const message = "Options '--watch' and '--check' cannot be used together.";
@@ -155,6 +162,7 @@ export const generateTypes = async ({
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         consola.error(`Failed to close watcher: ${message}`, error);
+        onWatchCloseError?.(error);
       } finally {
         for (const s of signals) {
           process.off(s, ignoreSignal);

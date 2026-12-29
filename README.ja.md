@@ -403,7 +403,8 @@ const user = await gas.getUser(1);
      ```
    - 段階移行のため一時的に従来の挙動へ戻す場合は、`gasnuki.config.ts` で `strictRunTypes: false`、CLI で `--no-strict-run-types`、または `generateTypes()` / `gasnuki()` のオプションで `strictRunTypes: false` を指定してください。
 2. **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**:
-   - `generateTypes()` は成功時に純粋な `Promise<void>` で解決し、失敗時は `GasnukiValidationError` または `Error` で reject します（`watch: true` 時の `SIGINT` / `SIGTERM` でも `watcher.close()` のみを行い `process.exit()` は呼びません）。
+   - 非 watch モード（`watch: false`）では成功時に `Promise<void>` で解決し、生成・検証失敗時は `GasnukiValidationError` または `Error` で reject します。
+   - watch モード（`watch: true`）ではオプション不正や監視起動自体の例外のみ reject し、初期生成・再生成時のエラーはログ出力して監視を継続し、監視登録完了後に Promise が解決します。`SIGINT` / `SIGTERM` 時は `watcher.close()` のみを行い `process.exit()` は呼びません（終了失敗を検知したい場合は `onWatchCloseError` を指定できます）。
    - Node スクリプト側で失敗時にプロセスを終了させたい場合は、呼び出し側で `try / catch` して終了コードを設定してください。
      ```ts
      import { generateTypes } from '@ciderjs/gasnuki';

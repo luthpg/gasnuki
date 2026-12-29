@@ -403,7 +403,8 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history. The two breakin
      ```
    - If you need temporary compatibility while migrating, set `strictRunTypes: false` in `gasnuki.config.ts`, pass `--no-strict-run-types` to the CLI, or pass `strictRunTypes: false` to `generateTypes()` / `gasnuki()`.
 2. **Programmatic `generateTypes()` no longer calls `process.exit()`**:
-   - `generateTypes()` now resolves as `Promise<void>` on success and rejects on failure (`GasnukiValidationError` or `Error`), and `watch: true` closes the watcher on `SIGINT` / `SIGTERM` without calling `process.exit()`.
+   - In non-watch mode (`watch: false`), `generateTypes()` resolves as `Promise<void>` on success and rejects on generation/validation failure (`GasnukiValidationError` or `Error`).
+   - In watch mode (`watch: true`), invalid option combinations or watcher startup errors reject, while initial/subsequent generation errors are logged and watching continues; the Promise resolves once watchers and signal listeners are registered. On `SIGINT` / `SIGTERM`, it closes the watcher without calling `process.exit()` (pass `onWatchCloseError` if you need to handle close failures).
    - If your Node script relied on `generateTypes()` terminating the process on failure, handle the rejection explicitly:
      ```ts
      import { generateTypes } from '@ciderjs/gasnuki';

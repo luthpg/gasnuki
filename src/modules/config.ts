@@ -12,7 +12,7 @@ import type { GenerateOptions } from '..';
  * Starting in `v1.0.0`, `strictRunTypes` defaults to `true`.
  */
 export type UserConfig = Partial<
-  Omit<GenerateOptions, 'watch' | 'project' | 'check'>
+  Omit<GenerateOptions, 'watch' | 'project' | 'check' | 'onWatchCloseError'>
 >;
 
 /**

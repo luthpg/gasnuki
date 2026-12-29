@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [1.0.0] - 2026-12-29
 
 ### Breaking Changes
-- **Programmatic `generateTypes()` no longer calls `process.exit()`**: `generateTypes()` now resolves cleanly as `Promise<void>` on success and rejects on failure (`GasnukiValidationError`, unexpected errors, or invalid `--watch` + `--check` combinations). In `watch: true` mode, `SIGINT` / `SIGTERM` closes the file watcher and releases signal listeners without forcing `process.exit()`. Process exit code control is now handled exclusively in the CLI layer (`runCli()`).
+- **Programmatic `generateTypes()` no longer calls `process.exit()`**: In non-watch mode (`watch: false`), `generateTypes()` resolves cleanly as `Promise<void>` on success and rejects on generation/validation failure (`GasnukiValidationError` or unexpected errors). In `watch: true` mode, invalid options (`watch` + `check`) or watcher startup errors reject, while generation errors during initial/subsequent runs are logged and watching continues with the Promise resolving after watcher registration; `SIGINT` / `SIGTERM` closes the file watcher and releases signal listeners without forcing `process.exit()`. Process exit code control is now handled exclusively in the CLI layer (`runCli()`, including setting `process.exitCode = 1` via `onWatchCloseError` if `watcher.close()` fails).
 - **`strictRunTypes` defaults to `true`**: Generated `_AppsScriptRun` types now omit the legacy `[key: string]` index signature by default so undefined server function calls fail at compile time. Pass `strictRunTypes: false` in config/options or `--no-strict-run-types` in the CLI only if you need the legacy fallback for gradual migration.
 
 ### Added
