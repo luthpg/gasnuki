@@ -39,7 +39,7 @@ export interface GenerateOptions {
    * Optional callback invoked if closing the file watcher fails during `watch: true` shutdown.
    * Used by the CLI layer to set a non-zero exit code without calling `process.exit()` in the library.
    */
-  onWatchCloseError?: (error: unknown) => void;
+  onWatchCloseError?: (error: unknown) => void | Promise<void>;
 }
 
 /**
@@ -168,7 +168,7 @@ export const generateTypes = async ({
         const message = error instanceof Error ? error.message : String(error);
         consola.error(`Failed to close watcher: ${message}`, error);
         try {
-          onWatchCloseError?.(error);
+          await onWatchCloseError?.(error);
         } catch (callbackError) {
           const callbackMessage =
             callbackError instanceof Error
