@@ -46,7 +46,7 @@ export interface GenerateOptions {
  * Generates or validates Google Apps Script client-side type definitions.
  *
  * - Non-watch mode (`watch: false`): resolves as `Promise<void>` on success and rejects on generation/validation failure.
- * - Watch mode (`watch: true`): rejects if invalid options (e.g. `watch` + `check`) or watcher startup fail; generation errors during initial/subsequent runs are logged and watching continues, resolving once watchers and signal listeners are registered.
+ * - Watch mode (`watch: true`): rejects on invalid options (e.g. `watch` + `check`) or synchronous watcher startup errors; initial/subsequent generation errors and asynchronous watcher `error` events are logged while watching continues, resolving once watchers and signal listeners are registered.
  * - Never calls `process.exit()`; exit code handling is left to the caller (or the CLI layer, including via `onWatchCloseError`).
  */
 export const generateTypes = async ({
@@ -130,6 +130,11 @@ export const generateTypes = async ({
       ignoreInitial: true,
     });
 
+    watcher.on('error', (error: unknown) => {
+      const message = error instanceof Error ? error.message : String(error);
+      consola.error(`Watcher error: ${message}`, error);
+    });
+
     const eventHandler = async (filePath: string, eventName: string) => {
       consola.info(`Watcher is called triggered on ${eventName}`);
       const relativePath = path.relative(project, filePath);
@@ -162,7 +167,18 @@ export const generateTypes = async ({
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         consola.error(`Failed to close watcher: ${message}`, error);
-        onWatchCloseError?.(error);
+        try {
+          onWatchCloseError?.(error);
+        } catch (callbackError) {
+          const callbackMessage =
+            callbackError instanceof Error
+              ? callbackError.message
+              : String(callbackError);
+          consola.error(
+            `onWatchCloseError callback failed: ${callbackMessage}`,
+            callbackError,
+          );
+        }
       } finally {
         for (const s of signals) {
           process.off(s, ignoreSignal);

@@ -393,7 +393,7 @@ const user = await gas.getUser(1);
 
 ### `v0.x` から `v1.0.0` への移行ガイド
 
-全体の変更履歴は [CHANGELOG.md](./CHANGELOG.md) を参照してください。`v1.0.0` の破壊的変更は次の 2 点です。
+全体の変更履歴は [CHANGELOG.md](https://github.com/luthpg/gasnuki/blob/main/CHANGELOG.md) を参照してください。`v1.0.0` の破壊的変更は次の 2 点です。
 
 1. **`strictRunTypes` の既定値変更（`false` → `true`）**:
    - `_AppsScriptRun` から任意文字列インデックスシグネチャ `[key: string]` が既定で除外され、未定義サーバー関数の呼び出しやタイポがコンパイルエラーになります。
@@ -404,7 +404,7 @@ const user = await gas.getUser(1);
    - 段階移行のため一時的に従来の挙動へ戻す場合は、`gasnuki.config.ts` で `strictRunTypes: false`、CLI で `--no-strict-run-types`、または `generateTypes()` / `gasnuki()` のオプションで `strictRunTypes: false` を指定してください。
 2. **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**:
    - 非 watch モード（`watch: false`）では成功時に `Promise<void>` で解決し、生成・検証失敗時は `GasnukiValidationError` または `Error` で reject します。
-   - watch モード（`watch: true`）ではオプション不正や監視起動自体の例外のみ reject し、初期生成・再生成時のエラーはログ出力して監視を継続し、監視登録完了後に Promise が解決します。`SIGINT` / `SIGTERM` 時は `watcher.close()` のみを行い `process.exit()` は呼びません（終了失敗を検知したい場合は `onWatchCloseError` を指定できます）。
+   - watch モード（`watch: true`）ではオプション不正や同期的な監視起動例外のみ reject し、初期生成・再生成時のエラーや非同期 watcher `error` イベントはログ出力して監視を継続し、監視登録完了後に Promise が解決します。`SIGINT` / `SIGTERM` 時は `watcher.close()` のみを行い `process.exit()` は呼びません（終了失敗を検知したい場合は `onWatchCloseError` を指定できます）。
    - Node スクリプト側で失敗時にプロセスを終了させたい場合は、呼び出し側で `try / catch` して終了コードを設定してください。
      ```ts
      import { generateTypes } from '@ciderjs/gasnuki';

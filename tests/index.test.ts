@@ -430,4 +430,79 @@ describe('generateTypes', () => {
     offSpy.mockRestore();
     exitSpy.mockRestore();
   });
+
+  it('watch=true で非同期 watcher error イベントを捕捉し consola.error で記録する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    let errorHandler: ((error: unknown) => void) | undefined;
+    const mockWatcher = {
+      on: vi.fn((event: string, listener: (...args: any[]) => void) => {
+        if (event === 'error') {
+          errorHandler = listener;
+        }
+        return mockWatcher;
+      }),
+      close: vi.fn(),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+    const onceSpy = vi
+      .spyOn(process, 'once')
+      .mockImplementation(() => process as any);
+
+    await generateTypes({ ...baseOptions, watch: true });
+    expect(errorHandler).toBeTypeOf('function');
+
+    const watcherErr = new Error('EMFILE');
+    expect(() => errorHandler?.(watcherErr)).not.toThrow();
+    expect(consola.error).toHaveBeenCalledWith(
+      'Watcher error: EMFILE',
+      watcherErr,
+    );
+
+    onceSpy.mockRestore();
+  });
+
+  it('onWatchCloseError 自体が例外を投げても未処理拒否にせずエラーログを記録しリスナーを解除する', async () => {
+    const { watch } = await import('chokidar');
+    const { consola } = await import('consola');
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      close: vi.fn().mockRejectedValueOnce(new Error('close failed')),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const registeredHandlers = new Map<string, () => Promise<void>>();
+    const onceSpy = vi.spyOn(process, 'once').mockImplementation(((
+      event: string,
+      listener: () => Promise<void>,
+    ) => {
+      registeredHandlers.set(event, listener);
+      return process;
+    }) as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation((() => process) as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation((() => process) as any);
+
+    const callbackErr = new Error('callback boom');
+    const onWatchCloseError = vi.fn(() => {
+      throw callbackErr;
+    });
+
+    await generateTypes({ ...baseOptions, watch: true, onWatchCloseError });
+    await expect(registeredHandlers.get('SIGINT')?.()).resolves.toBeUndefined();
+
+    expect(consola.error).toHaveBeenCalledWith(
+      'onWatchCloseError callback failed: callback boom',
+      callbackErr,
+    );
+    expect(offSpy).toHaveBeenCalledWith('SIGINT', expect.any(Function));
+    expect(offSpy).toHaveBeenCalledWith('SIGTERM', expect.any(Function));
+
+    onceSpy.mockRestore();
+    onSpy.mockRestore();
+    offSpy.mockRestore();
+  });
 });

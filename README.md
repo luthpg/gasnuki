@@ -393,7 +393,7 @@ const user = await gas.getUser(1);
 
 ### Migrating from `v0.x` to `v1.0.0`
 
-See [CHANGELOG.md](./CHANGELOG.md) for the full release history. The two breaking changes in `v1.0.0` are:
+See [CHANGELOG.md](https://github.com/luthpg/gasnuki/blob/main/CHANGELOG.md) for the full release history. The two breaking changes in `v1.0.0` are:
 
 1. **`strictRunTypes` defaults to `true` (was `false`)**:
    - `_AppsScriptRun` no longer includes `[key: string]` by default, so typos and undefined server functions are caught at compile time.
@@ -404,7 +404,7 @@ See [CHANGELOG.md](./CHANGELOG.md) for the full release history. The two breakin
    - If you need temporary compatibility while migrating, set `strictRunTypes: false` in `gasnuki.config.ts`, pass `--no-strict-run-types` to the CLI, or pass `strictRunTypes: false` to `generateTypes()` / `gasnuki()`.
 2. **Programmatic `generateTypes()` no longer calls `process.exit()`**:
    - In non-watch mode (`watch: false`), `generateTypes()` resolves as `Promise<void>` on success and rejects on generation/validation failure (`GasnukiValidationError` or `Error`).
-   - In watch mode (`watch: true`), invalid option combinations or watcher startup errors reject, while initial/subsequent generation errors are logged and watching continues; the Promise resolves once watchers and signal listeners are registered. On `SIGINT` / `SIGTERM`, it closes the watcher without calling `process.exit()` (pass `onWatchCloseError` if you need to handle close failures).
+   - In watch mode (`watch: true`), invalid option combinations or synchronous watcher startup errors reject, while initial/subsequent generation errors and asynchronous watcher `error` events are logged and watching continues; the Promise resolves once watchers and signal listeners are registered. On `SIGINT` / `SIGTERM`, it closes the watcher without calling `process.exit()` (pass `onWatchCloseError` if you need to handle close failures).
    - If your Node script relied on `generateTypes()` terminating the process on failure, handle the rejection explicitly:
      ```ts
      import { generateTypes } from '@ciderjs/gasnuki';

@@ -564,7 +564,7 @@ interface GenerateOptions {
 
 > **`v1.0.0` での仕様変更（`v0.x` からの移行ポイント）:**
 > - `strictRunTypes` は `v1.0.0` から既定 `true` になりました。レガシーな `[key: string]` が一時的に必要な場合のみ、`gasnuki.config.ts` / `gasnuki()` / `generateTypes()` で `strictRunTypes: false`、または CLI の `--no-strict-run-types` を指定してください（`generateTypes()` は `gasnuki.config.ts` を自動読込しないため、Node API 利用時は引数オプションで直接指定します）。
-> - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出しは `v1.0.0` で撤廃されました（終了コード制御は CLI 層に集約）。非 watch モード（`watch: false`）では成功時に `Promise<void>` で解決し、生成・検証失敗時は reject するため、Node スクリプトから呼び出す場合は `try / catch` で例外を処理してください。watch モード（`watch: true`）ではオプション不正や監視起動自体の例外のみ reject し、初期生成・再生成時のエラーは内部でログ出力して監視を継続し、監視登録完了後に Promise が解決します（`watcher.close()` 失敗は `onWatchCloseError` で受け取れます）。
+> - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出しは `v1.0.0` で撤廃されました（終了コード制御は CLI 層に集約）。非 watch モード（`watch: false`）では成功時に `Promise<void>` で解決し、生成・検証失敗時は reject するため、Node スクリプトから呼び出す場合は `try / catch` で例外を処理してください。watch モード（`watch: true`）ではオプション不正や同期的な監視起動例外のみ reject し、初期生成・再生成時のエラーや非同期 watcher `error` イベントは内部でログ出力して監視を継続し、監視登録完了後に Promise が解決します（`watcher.close()` 失敗は `onWatchCloseError` で受け取れます）。
 
 #### `UserConfig`
 

@@ -8,7 +8,7 @@ Node.js 上で型定義生成および設定定義を行うメインエントリ
 
 - `generateTypes(options: GenerateOptions): Promise<void>`
   - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean; onWatchCloseError?: (error: unknown) => void }`
-  - `watch: false` 時は純粋な `Promise<void>` として成功時に解決し、生成・検証失敗時（`GasnukiValidationError`・予期せぬ例外）は `process.exit()` を呼ばず reject する。`watch: true` 時は `watch && check` 併用や監視起動自体の例外は reject する一方、初期生成・再生成時のエラーは内部でログ出力して監視を継続し、監視・シグナル登録後に解決する。`SIGINT`/`SIGTERM` 受信時は `watcher.close()` を 1 回だけ実行して抑止リスナを解除し（`process.exit()` は呼ばない）、`watcher.close()` 失敗時は `onWatchCloseError` で通知する（CLI 層は `process.exitCode = 1` を設定）。
+  - `watch: false` 時は純粋な `Promise<void>` として成功時に解決し、生成・検証失敗時（`GasnukiValidationError`・予期せぬ例外）は `process.exit()` を呼ばず reject する。`watch: true` 時は `watch && check` 併用や同期的な監視起動例外は reject する一方、初期生成・再生成時のエラーおよび非同期 watcher `error` イベントは内部でログ出力して監視を継続し、監視・シグナル登録後に解決する。`SIGINT`/`SIGTERM` 受信時は `watcher.close()` を 1 回だけ実行して抑止リスナを解除し（`process.exit()` は呼ばない）、`watcher.close()` 失敗時は `onWatchCloseError` で通知する（コールバック例外も内部捕捉、CLI 層は `process.exitCode = 1` を設定）。
   - `strictRunTypes` の既定値は `true`（`v1.0.0` で既定化。`_AppsScriptRun` から `[key: string]` を除外。`false` 明示時のみ互換用の任意キー型を出力）。
 - `defineConfig(config: UserConfig): UserConfig`
   - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check' | 'onWatchCloseError'>>`
