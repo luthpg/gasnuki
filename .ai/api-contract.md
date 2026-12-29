@@ -8,8 +8,8 @@ Node.js 上で型定義生成および設定定義を行うメインエントリ
 
 - `generateTypes(options: GenerateOptions): Promise<void>`
   - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean }`
-  - `watch: false` 時は完了後に `process.exit(0)`（`GasnukiValidationError`・通常生成時の予期せぬ例外・`watch && check` 併用時は `process.exit(1)`）、`watch: true` 時は `chokidar` で `srcDir` を監視し `process.once` 登録した `SIGINT`/`SIGTERM` で `watcher.close()` 後に 1 回だけ終了。
-  - **Deprecation（`v1.0.0` 移行予定）**: `generateTypes()` による暗黙の `process.exit()` 呼び出しは `v0.x` で非推奨とし、`v1.0.0` で撤廃予定（純粋な `Promise<void>` 解決・失敗時 reject へ移行し、終了コード制御は CLI 層 `runCli()` に一本化）。また、`strictRunTypes: false`（既定値）および `_AppsScriptRun` の `[key: string]` インデックスシグネチャは `v0.x` で非推奨とし、`v1.0.0` で `strictRunTypes: true` を既定化予定。
+  - `watch: false` 時は純粋な `Promise<void>` として成功時に解決し、失敗時（`GasnukiValidationError`・予期せぬ例外・`watch && check` 併用）は `process.exit()` を呼ばず reject する。`watch: true` 時は `chokidar` で `srcDir` を監視し、`process.once` 登録した `SIGINT`/`SIGTERM` で `watcher.close()` を 1 回だけ実行して抑止リスナを解除する（`process.exit()` は呼ばない）。終了コード制御は CLI 層（`runCli()`）に集約。
+  - `strictRunTypes` の既定値は `true`（`v1.0.0` で既定化。`_AppsScriptRun` から `[key: string]` を除外。`false` 明示時のみ互換用の任意キー型を出力）。
 - `defineConfig(config: UserConfig): UserConfig`
   - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check'>>`
   - `gasnuki.config.{ts,mts,cts,js,mjs,cjs}` 用の型安全ヘルパー。
@@ -54,7 +54,7 @@ Vite 開発サーバーおよび本番ビルド向けプラグイン。
 
 ## 5. CLI（`bin: gasnuki` / `src/cli.ts` → `src/modules/cli.ts`）
 
-- オプション: `-p, --project <project>`（既定 `cwd`）, `-s, --srcDir <dir>`（既定 `'server'`）, `-o, --outDir <dir>`（既定 `'types'`）, `-f, --outputFile <file>`（既定 `'appsscript.ts'`）, `-w, --watch`（既定 `false`）, `--cache` / `--no-cache`（既定 `true`）, `--check`（既定 `false`）, `--strict`（既定 `false`）, `--strict-run-types`（既定 `false`）, `--diagnostics` / `--no-diagnostics`（既定 `true`）, `-v, --version`。
+- オプション: `-p, --project <project>`（既定 `cwd`）, `-s, --srcDir <dir>`（既定 `'server'`）, `-o, --outDir <dir>`（既定 `'types'`）, `-f, --outputFile <file>`（既定 `'appsscript.ts'`）, `-w, --watch`（既定 `false`）, `--cache` / `--no-cache`（既定 `true`）, `--check`（既定 `false`）, `--strict`（既定 `false`）, `--strict-run-types` / `--no-strict-run-types`（既定 `true`）, `--diagnostics` / `--no-diagnostics`（既定 `true`）, `-v, --version`。
 - 設定優先順位: デフォルト値 < `gasnuki.config.*` < 明示 CLI オプション（`command.getOptionValueSource(key) === 'cli'`）。ただし `project` / `watch` / `check` はランタイム専用フラグのため設定ファイル対象外。
 - `--check` 単体は出力ファイルの欠落・差分のみ失敗（終了コード `1`）。`--strict` または `diagnostics: 'error'` 併用時は境界診断エラーでも終了コード `1`。
 

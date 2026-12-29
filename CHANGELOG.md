@@ -1,0 +1,55 @@
+# Changelog
+
+All notable changes to `@ciderjs/gasnuki` are documented in this file.
+
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+
+## [1.0.0] - 2026-12-29
+
+### Breaking Changes
+- **Programmatic `generateTypes()` no longer calls `process.exit()`**: `generateTypes()` now resolves cleanly as `Promise<void>` on success and rejects on failure (`GasnukiValidationError`, unexpected errors, or invalid `--watch` + `--check` combinations). In `watch: true` mode, `SIGINT` / `SIGTERM` closes the file watcher and releases signal listeners without forcing `process.exit()`. Process exit code control is now handled exclusively in the CLI layer (`runCli()`).
+- **`strictRunTypes` defaults to `true`**: Generated `_AppsScriptRun` types now omit the legacy `[key: string]` index signature by default so undefined server function calls fail at compile time. Pass `strictRunTypes: false` in config/options or `--no-strict-run-types` in the CLI only if you need the legacy fallback for gradual migration.
+
+### Added
+- CLI `--no-strict-run-types` flag paired with `--strict-run-types` (default `true`).
+- `v0.x` → `v1.0.0` migration guide, `gas-client` migration guide, and `google.script.host` dialog/sidebar examples in both `README.md` and `README.ja.md`.
+
+## [0.9.0] - 2026-12-29
+
+### Changed
+- Separated internal execution logic (`executeGenerateTypes()`) in `src/index.ts` and added CLI-level error handling in `runCli()` in preparation for `v1.0.0`.
+- Fixed non-`check` normal generation silently exiting `0` on unexpected errors (now exits `1`).
+- Switched `watch: true` `SIGINT` / `SIGTERM` listeners to `process.once`, suppressing duplicate signals during `watcher.close()` and logging/exiting `1` if `watcher.close()` fails.
+- Added unified `v1.0.0` deprecation notices across JSDoc and documentation for `strictRunTypes: false` and implicit `process.exit()` inside `generateTypes()`.
+
+## [0.8.0] - 2026-12-28
+
+### Added
+- Local mock boundary validation (`validateBoundary` default `'warn'`, `'error'`, `'off'`, and `onBoundaryViolation`) in `getPromisedServerScripts()` to catch `google.script.run` serialization violations locally without affecting production GAS runtime.
+- File-level linter/formatter ignore headers (`biome-ignore-all`, `eslint-disable`, `oxlint-disable`, without `@ts-nocheck`) on generated type files.
+- Built-in `google.script.host` (`close`, `origin`, `setHeight`, `setWidth`, `editor.focus`), `google.script.url`, and `google.script.history` client-side global types with TSDoc environment notes.
+- `strictRunTypes` / `--strict-run-types` option to omit `[key: string]` from `_AppsScriptRun`.
+- Bidirectional `JsonString<T>` serialization guide for both arguments and return values.
+
+### Changed
+- Default `userObject` type parameter (`U`) on `withSuccessHandler` / `withFailureHandler` changed from `any` to `unknown`.
+
+## [0.7.0] - 2026-12-27
+
+### Added
+- Static AST RPC boundary diagnostics engine (`gas-native-object`, `unserialized-type`, `lossy-json-type`, `unsupported-async-function`, `invalid-form-parameter`, and opt-in `implicit-any-boundary`).
+- Automatic normalization of non-standard `GoogleAppsScript.Base.Date` to standard `Date` in generated client types.
+- CLI flags `--check`, `--strict`, `--diagnostics`, and `--no-diagnostics`.
+- Vite plugin `build` mode (`build: true | 'generate' | 'check' | false`, default `true`) for `vite build` integration.
+
+## [0.6.0] - 2026-12-26
+
+### Added
+- Zero-dependency GAS V8-compatible tagged envelope serializer (`taggedSerializer` / `createTaggedSerializer`) supporting `Date`, `Map`, `Set`, `RegExp`, `BigInt`, `undefined`, `NaN`, `±Infinity`, `-0`, and `Error`.
+- Bring Your Own Serializer (BYOS) support via `JsonCodec`, `TypedSerializer`, `createSerializer`, `defaultSerializer`, and `getPromisedServerScripts({ serializer })`.
+- Runtime `SerializeOptions` (`warn`, `onWarn`) in `@ciderjs/gasnuki/json`.
+
+### Fixed
+- Hardened ISO 8601 date revival in `deserialize()` against V8 calendar date rollovers and unescaped dot matching.
+- Threw `TypeError` when `serialize()` receives top-level `undefined`, functions, or `Symbol`.

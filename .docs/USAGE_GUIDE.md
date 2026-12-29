@@ -557,14 +557,14 @@ interface GenerateOptions {
   cache?: boolean;        // 生成キャッシュの有効/無効
   diagnostics?: DiagnosticsOption; // 静的 RPC 境界診断設定（デフォルト: 'warn'）
   strict?: boolean;       // 診断警告をエラー扱い（デフォルト: false）
-  strictRunTypes?: boolean; // _AppsScriptRun から [key: string] を除外（v0.x 既定 false は非推奨、v1.0.0 で既定 true 予定）
+  strictRunTypes?: boolean; // _AppsScriptRun から [key: string] を除外（v1.0.0 既定: true）
   check?: boolean;        // ファイルを書き換えず最新性のみ検査（デフォルト: false）
 }
 ```
 
-> **`v1.0.0` 移行予定（非推奨予告）:**
-> - `strictRunTypes: false`（`v0.x` 既定）は非推奨です。`v1.0.0` で `strictRunTypes: true` が既定となるため、CLI / Vite 利用者は `gasnuki.config.ts` で（Vite プラグインの `gasnuki({ strictRunTypes: false })` を明示指定している場合はプラグイン側が優先されるため、その指定も変更または削除してください）、Node API から `generateTypes()` を直接呼ぶ場合は引数オプション（`generateTypes({ ..., strictRunTypes: true })`）で事前に有効化して互換性を確認しておくことを推奨します（`generateTypes()` は `gasnuki.config.ts` を自動読込しません）。
-> - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出し（`watch: false` 完了時および `watch: true` の `SIGINT`/`SIGTERM` 受信時）は `v0.x` で非推奨です。`v1.0.0` で撤廃され、純粋な `Promise<void>` 解決・失敗時 reject に移行します（終了コード制御は CLI 層に集約）。
+> **`v1.0.0` での仕様変更（`v0.x` からの移行ポイント）:**
+> - `strictRunTypes` は `v1.0.0` から既定 `true` になりました。レガシーな `[key: string]` が一時的に必要な場合のみ、`gasnuki.config.ts` / `gasnuki()` / `generateTypes()` で `strictRunTypes: false`、または CLI の `--no-strict-run-types` を指定してください（`generateTypes()` は `gasnuki.config.ts` を自動読込しないため、Node API 利用時は引数オプションで直接指定します）。
+> - `generateTypes()` 内部の暗黙の `process.exit()` 呼び出しは `v1.0.0` で撤廃され、純粋な `Promise<void>` 解決・失敗時 reject になりました（終了コード制御は CLI 層に集約）。Node スクリプトから呼び出す場合は `try / catch` で例外を処理してください。
 
 #### `UserConfig`
 

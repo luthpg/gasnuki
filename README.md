@@ -316,15 +316,33 @@ npx @ciderjs/gasnuki --check --strict
 # Disable diagnostics if needed
 npx @ciderjs/gasnuki --no-diagnostics
 
-# Omit legacy [key: string] from google.script.run to catch typos at compile time
-npx @ciderjs/gasnuki --strict-run-types
+# Opt out of strict google.script.run typing if you need the legacy [key: string] signature
+npx @ciderjs/gasnuki --no-strict-run-types
 ```
 
 ### Client-Side Global Types (`google.script.host` & `strictRunTypes`)
 
 Generated type files include file-level linter/formatter ignore headers (`biome-ignore-all`, `eslint-disable`, `oxlint-disable`) without `// @ts-nocheck`, and bundle `google.script.run`, `google.script.host` (`close`, `origin`, `setHeight`, `setWidth`, `editor.focus`), `google.script.url`, and `google.script.history` types with environment notes in TSDoc. You do not need to install `@types/google.script.client-side` separately (installing both may cause global namespace conflicts).
 
-Set `strictRunTypes: true` in `gasnuki.config.ts` (or pass `--strict-run-types`) to remove the deprecated `[key: string]` fallback signature from `_AppsScriptRun` so undefined method names fail at compile time (scheduled to become the default in `v1.0.0`). Note that the default `userObject` type parameter (`U`) on `withSuccessHandler` / `withFailureHandler` is `unknown` to avoid explicit `any`; add a type argument or parameter annotation when reading properties from `userObject` (e.g. `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`).
+Starting in `v1.0.0`, `strictRunTypes` is `true` by default: `_AppsScriptRun` omits the legacy `[key: string]` index signature so undefined server function calls fail at compile time. If you need the legacy index signature during migration, set `strictRunTypes: false` in `gasnuki.config.ts` (or pass `--no-strict-run-types`). Note that the default `userObject` type parameter (`U`) on `withSuccessHandler` / `withFailureHandler` is `unknown` to avoid explicit `any`; add a type argument or parameter annotation when reading properties from `userObject` (e.g. `withSuccessHandler<Res, MyCtx>((res, ctx) => ...)`).
+
+#### Dialog / Sidebar Example with `google.script.host`
+
+In Google Sheets / Docs / Slides / Forms custom dialogs or sidebars, you can combine `getPromisedServerScripts` with the bundled `google.script.host` types without extra `@types` packages:
+
+```ts
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+import type { ServerScripts } from './types/appsscript';
+
+const gas = getPromisedServerScripts<ServerScripts>({ parseJson: true });
+
+export async function handleSubmit(title: string) {
+  await gas.saveSettings({ title });
+  // Resize a custom dialog or close it when done
+  google.script.host.setHeight(320);
+  google.script.host.close();
+}
+```
 
 #### Scoping Diagnostics & Generation to an RPC Directory
 
@@ -347,12 +365,62 @@ export default defineConfig({
 
 By default, `@ciderjs/gasnuki/vite` also runs once during `vite build` (`buildStart`). Configure it with `build: true | 'generate' | 'check' | false` (use `build: false` for `serve`-only behavior).
 
-### Upcoming `v1.0.0` Changes (Deprecations in `v0.9.x`)
+### Migrating from `gas-client`
 
-The following `v0.x` behaviors are deprecated and will change in `v1.0.0`:
+If you are migrating from `gas-client`:
 
-- **`strictRunTypes` default (`false` → `true`)**: The legacy `[key: string]` index signature on `_AppsScriptRun` will be removed by default so undefined server function calls fail at compile time. Enable `strictRunTypes: true` in `gasnuki.config.ts` (or `--strict-run-types` for CLI; if your Vite plugin explicitly sets `gasnuki({ strictRunTypes: false })`, update or remove it too) ahead of time to verify compatibility. When calling `generateTypes()` directly via the Node API, pass `strictRunTypes: true` in its options (`generateTypes()` does not auto-load `gasnuki.config.ts`).
-- **Programmatic `generateTypes()` implicit `process.exit()`**: In `v0.x`, `generateTypes()` calls `process.exit(0 | 1)` when `watch: false`, and calls `process.exit(0 | 1)` after closing the watcher on `SIGINT` / `SIGTERM` when `watch: true`. In `v1.0.0`, `generateTypes()` will resolve as a pure `Promise<void>` and reject on failure, leaving process exit handling exclusively to the CLI.
+```ts
+// Before (gas-client)
+import { GASClient } from 'gas-client';
+const { serverFunctions } = new GASClient();
+const user = await serverFunctions.getUser(1);
+
+// After (@ciderjs/gasnuki/promise)
+import { getPromisedServerScripts } from '@ciderjs/gasnuki/promise';
+import type { ServerScripts } from './types/appsscript';
+
+const gas = getPromisedServerScripts<ServerScripts>({
+  parseJson: true,
+  mockupFunctions: {
+    getUser: async (id) => ({ id, name: 'Mock User' }),
+  },
+});
+const user = await gas.getUser(1);
+```
+
+- **Zero-dependency client runtime**: `@ciderjs/gasnuki/promise` and `@ciderjs/gasnuki/json` have no external dependencies.
+- **Automatic type generation & static RPC diagnostics**: Run `npx @ciderjs/gasnuki` (or add `@ciderjs/gasnuki/vite`) to generate `ServerScripts` and catch `google.script.run` boundary traps before deployment.
+
+### Migrating from `v0.x` to `v1.0.0`
+
+See [CHANGELOG.md](./CHANGELOG.md) for the full release history. The two breaking changes in `v1.0.0` are:
+
+1. **`strictRunTypes` defaults to `true` (was `false`)**:
+   - `_AppsScriptRun` no longer includes `[key: string]` by default, so typos and undefined server functions are caught at compile time.
+   - If you intentionally call a server function by dynamic key name, use an explicit cast at the call site:
+     ```ts
+     (google.script.run as unknown as Record<string, (...args: unknown[]) => void>)[fnName]();
+     ```
+   - If you need temporary compatibility while migrating, set `strictRunTypes: false` in `gasnuki.config.ts`, pass `--no-strict-run-types` to the CLI, or pass `strictRunTypes: false` to `generateTypes()` / `gasnuki()`.
+2. **Programmatic `generateTypes()` no longer calls `process.exit()`**:
+   - `generateTypes()` now resolves as `Promise<void>` on success and rejects on failure (`GasnukiValidationError` or `Error`), and `watch: true` closes the watcher on `SIGINT` / `SIGTERM` without calling `process.exit()`.
+   - If your Node script relied on `generateTypes()` terminating the process on failure, handle the rejection explicitly:
+     ```ts
+     import { generateTypes } from '@ciderjs/gasnuki';
+
+     try {
+       await generateTypes({
+         project: process.cwd(),
+         srcDir: 'server',
+         outDir: 'types',
+         outputFile: 'appsscript.ts',
+         watch: false,
+       });
+     } catch (error) {
+       console.error(error);
+       process.exit(1);
+     }
+     ```
 
 ## Contributing
 
