@@ -689,7 +689,7 @@ export const generateAppsScriptTypes = async ({
   quiet,
   diagnostics,
   strict = false,
-  strictRunTypes = false,
+  strictRunTypes = true,
   check = false,
 }: Omit<GenerateOptions, 'watch'> & {
   projectInstance?: Project;
@@ -698,10 +698,9 @@ export const generateAppsScriptTypes = async ({
   diagnostics?: DiagnosticsOption;
   strict?: boolean;
   /**
-   * When `true`, omits the deprecated `[key: string]` index signature from `_AppsScriptRun`.
-   * Deprecation notice (`v1.0.0`): `false` (the `v0.x` default) is deprecated and will
-   * change to `true` in `v1.0.0`.
-   * @default false
+   * When `true` (default in `v1.0.0`), omits the legacy `[key: string]` index signature
+   * from `_AppsScriptRun`. Set to `false` only if you need legacy compatibility.
+   * @default true
    */
   strictRunTypes?: boolean;
   check?: boolean;

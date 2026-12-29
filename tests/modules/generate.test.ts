@@ -526,7 +526,7 @@ export function greet(name: string): string { return \`Hello, \${name}\`; }
     await generateAppsScriptTypes({ ...opts, projectInstance: project });
 
     const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
-    expect(writtenContent).toContain('// clientside types');
+    expect(writtenContent).toContain('// clientside strict types');
   });
 
   it('オプショナルな引数が正しく処理されること', async () => {

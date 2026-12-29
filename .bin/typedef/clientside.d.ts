@@ -26,9 +26,8 @@ type _AppsScriptRunMethods = RemoveReturnType<ServerScripts> & {
 /* __GASNUKI_LOOSE_RUN_START__ */
 type _AppsScriptRun = _AppsScriptRunMethods & {
   /**
-   * @deprecated Calling untyped server functions via an arbitrary string index signature
-   * is deprecated and will be removed in v1.0.0. Enable `strictRunTypes: true` to catch
-   * typos at compile time.
+   * @deprecated Legacy arbitrary string index signature (only emitted when `strictRunTypes: false`).
+   * Keep `strictRunTypes: true` (the `v1.0.0` default) to catch typos at compile time.
    */
   [key: string]: (...args: unknown[]) => unknown;
 };

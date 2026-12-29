@@ -92,7 +92,12 @@ export const runCli = async () => {
     .option(
       '--strict-run-types',
       'Remove legacy index signature from google.script.run for strict method checking',
-      false,
+      true,
+    )
+    .option(
+      '--no-strict-run-types',
+      'Include legacy [key: string] index signature on google.script.run for compatibility',
+      true,
     )
     .option('--diagnostics', 'Enable static RPC boundary diagnostics', true)
     .option(
