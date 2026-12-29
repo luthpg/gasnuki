@@ -2,7 +2,7 @@
 
 [![README-ja](https://img.shields.io/badge/日本語-blue?logo=ReadMe)](./README.ja.md)
 [![Docs](https://img.shields.io/badge/Docs-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.78%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-92%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -346,6 +346,13 @@ export default defineConfig({
 ### Vite Plugin `build` Mode
 
 By default, `@ciderjs/gasnuki/vite` also runs once during `vite build` (`buildStart`). Configure it with `build: true | 'generate' | 'check' | false` (use `build: false` for `serve`-only behavior).
+
+### Upcoming `v1.0.0` Changes (Deprecations in `v0.9.x`)
+
+The following `v0.x` behaviors are deprecated and will change in `v1.0.0`:
+
+- **`strictRunTypes` default (`false` → `true`)**: The legacy `[key: string]` index signature on `_AppsScriptRun` will be removed by default so undefined server function calls fail at compile time. Enable `strictRunTypes: true` in `gasnuki.config.ts` (or `--strict-run-types` for CLI; if your Vite plugin explicitly sets `gasnuki({ strictRunTypes: false })`, update or remove it too) ahead of time to verify compatibility. When calling `generateTypes()` directly via the Node API, pass `strictRunTypes: true` in its options (`generateTypes()` does not auto-load `gasnuki.config.ts`).
+- **Programmatic `generateTypes()` implicit `process.exit()`**: In `v0.x`, `generateTypes()` calls `process.exit(0 | 1)` when `watch: false`, and calls `process.exit(0 | 1)` after closing the watcher on `SIGINT` / `SIGTERM` when `watch: true`. In `v1.0.0`, `generateTypes()` will resolve as a pure `Promise<void>` and reject on failure, leaving process exit handling exclusively to the CLI.
 
 ## Contributing
 

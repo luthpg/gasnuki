@@ -8,7 +8,8 @@ Node.js 上で型定義生成および設定定義を行うメインエントリ
 
 - `generateTypes(options: GenerateOptions): Promise<void>`
   - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean }`
-  - `watch: false` 時は完了後に `process.exit(0)`（`check` / `strict` 違反で `GasnukiValidationError` が発生した場合および `watch && check` 併用時は `process.exit(1)`）、`watch: true` 時は `chokidar` で `srcDir` を監視し `SIGINT`/`SIGTERM` で終了。
+  - `watch: false` 時は完了後に `process.exit(0)`（`GasnukiValidationError`・通常生成時の予期せぬ例外・`watch && check` 併用時は `process.exit(1)`）、`watch: true` 時は `chokidar` で `srcDir` を監視し `process.once` 登録した `SIGINT`/`SIGTERM` で `watcher.close()` 後に 1 回だけ終了。
+  - **Deprecation（`v1.0.0` 移行予定）**: `generateTypes()` による暗黙の `process.exit()` 呼び出しは `v0.x` で非推奨とし、`v1.0.0` で撤廃予定（純粋な `Promise<void>` 解決・失敗時 reject へ移行し、終了コード制御は CLI 層 `runCli()` に一本化）。また、`strictRunTypes: false`（既定値）および `_AppsScriptRun` の `[key: string]` インデックスシグネチャは `v0.x` で非推奨とし、`v1.0.0` で `strictRunTypes: true` を既定化予定。
 - `defineConfig(config: UserConfig): UserConfig`
   - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check'>>`
   - `gasnuki.config.{ts,mts,cts,js,mjs,cjs}` 用の型安全ヘルパー。

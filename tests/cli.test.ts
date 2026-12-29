@@ -432,4 +432,54 @@ describe('cli', () => {
 
     exitSpy.mockRestore();
   });
+
+  it('runCli で予期せぬ例外が発生した場合はエラーログ出力のうえ終了コード 1 で終了する', async () => {
+    // @ts-expect-error mock exports
+    const { mockParseAsync } = await import('commander');
+    const { consola } = await import('consola');
+    const errorSpy = vi
+      .spyOn(consola, 'error')
+      .mockImplementation(() => undefined);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    mockParseAsync.mockRejectedValueOnce(new Error('Unexpected CLI failure'));
+
+    await expect(runCli()).rejects.toThrow('process.exit');
+    expect(errorSpy).toHaveBeenCalledWith(
+      'CLI execution failed: Unexpected CLI failure',
+      expect.any(Error),
+    );
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    errorSpy.mockRestore();
+    exitSpy.mockRestore();
+  });
+
+  it('runCli で GasnukiValidationError が送出された場合は重複ログを出さず終了コード 1 で終了する', async () => {
+    // @ts-expect-error mock exports
+    const { mockParseAsync } = await import('commander');
+    const { consola } = await import('consola');
+    const { GasnukiValidationError } = await import(
+      '../src/modules/diagnostics'
+    );
+    const errorSpy = vi
+      .spyOn(consola, 'error')
+      .mockImplementation(() => undefined);
+    const exitSpy = vi.spyOn(process, 'exit').mockImplementation(() => {
+      throw new Error('process.exit');
+    });
+
+    mockParseAsync.mockRejectedValueOnce(
+      new GasnukiValidationError('validation failed', 'diagnostics'),
+    );
+
+    await expect(runCli()).rejects.toThrow('process.exit');
+    expect(errorSpy).not.toHaveBeenCalled();
+    expect(exitSpy).toHaveBeenCalledWith(1);
+
+    errorSpy.mockRestore();
+    exitSpy.mockRestore();
+  });
 });

@@ -2,7 +2,7 @@
 
 [![README-en](https://img.shields.io/badge/English-blue?logo=ReadMe)](./README.md)
 [![Docs](https://img.shields.io/badge/公式ドキュメント-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.78%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-92%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -346,6 +346,13 @@ export default defineConfig({
 ### Vite プラグインの `build` 連携
 
 `@ciderjs/gasnuki/vite` はデフォルトで `vite dev`（監視）と `vite build`（`buildStart` で 1 回生成）の両方で動作します。`build: true | 'generate' | 'check' | false` で挙動を切り替えられます（`build: false` で `serve` 専用）。
+
+### `v1.0.0` に向けた非推奨化・移行予定（`v0.9.x` 予告）
+
+以下の `v0.x` 仕様は非推奨となっており、`v1.0.0` で変更予定です。
+
+- **`strictRunTypes` の既定値変更（`false` → `true`）**: `_AppsScriptRun` の任意文字列インデックスシグネチャ `[key: string]` を既定で除外し、未定義サーバー関数の呼び出しをコンパイル時に検知する挙動を標準化します。事前に `gasnuki.config.ts` で `strictRunTypes: true`（CLI は `--strict-run-types`、Vite プラグインで `gasnuki({ strictRunTypes: false })` を明示している場合はその指定も変更または削除）を有効化して互換性を確認しておくことを推奨します。Node API から `generateTypes()` を直接呼ぶ場合は `gasnuki.config.ts` を自動読込しないため、引数オプションに `strictRunTypes: true` を直接指定してください。
+- **Node API `generateTypes()` の暗黙 `process.exit()` 撤廃**: `v0.x` では `watch: false` 実行時に `process.exit(0 | 1)` を呼び出し、`watch: true` 実行時も `SIGINT` / `SIGTERM` 受信による監視終了後に `process.exit(0 | 1)` を呼び出していますが、`v1.0.0` では純粋な `Promise<void>` 解決・失敗時 reject へ移行し、プロセス終了制御は CLI 層のみで行う予定です。
 
 ## コントリビュート
 

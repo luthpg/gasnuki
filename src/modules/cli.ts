@@ -1,8 +1,10 @@
 import * as path from 'node:path';
 import { Command } from 'commander';
+import { consola } from 'consola';
 import { version } from '../../package.json';
 import { type GenerateOptions, generateTypes } from '../index';
 import { loadConfig } from './config';
+import { GasnukiValidationError } from './diagnostics';
 
 export const parseArgs = async (command: Command) => {
   const cliOpts = command.opts<GenerateOptions>();
@@ -99,5 +101,13 @@ export const runCli = async () => {
       true,
     );
 
-  await program.parseAsync(process.argv);
+  try {
+    await program.parseAsync(process.argv);
+  } catch (error) {
+    if (!(error instanceof GasnukiValidationError)) {
+      const message = error instanceof Error ? error.message : String(error);
+      consola.error(`CLI execution failed: ${message}`, error);
+    }
+    process.exit(1);
+  }
 };
