@@ -6,7 +6,7 @@
 
 - `package.json` の `exports`（`.`, `./promise`, `./vite`, `./json`）および `bin`（`gasnuki`）の削除・リネームは破壊的変更（Major）とし、事前合意なしに行わない。
 - 公開関数・型・CLI オプションの既存デフォルト値（`srcDir: 'server'`, `outDir: 'types'`, `outputFile: 'appsscript.ts'`, `parseJson: false`, `strictMock: true`, `validateBoundary: 'warn'`, `cache: true`, `diagnostics: 'warn'`, `strict: false`, `strictRunTypes: true`, `check: false`, Vite `build: true`）を暗黙に変更しない。
-- `getPromisedServerScripts` の `validateBoundary` は `mockupFunctions`（ローカル開発・テスト環境）経路でのみ実行し、本番 GAS（`google.script.run`）経路には実行コストや副作用を持ち込まない。
+- `getPromisedServerScripts` の `validateBoundary` は `mockupFunctions`（ローカル開発・テスト環境）経路でのみ実行し、本番 GAS（`google.script.run`）経路には実行コストや副作用を持ち込まない。既定モード（`'warn'`）では実機非対応型（`Date`/`Function`/`Symbol`/`BigInt`/`Map`/`Set`/`RegExp`/TypedArray・循環参照等）を例外送出せず警告報告する。
 - 生成される `appsscript.ts` の契約（`export type ServerScripts`, `declare global { const google: GoogleClientSideApi; }`, `_` 末尾・シンプルトリガー関数の除外）を維持する。
 - 既存 API を廃止する場合は、JSDoc `@deprecated` 付与と移行ガイド提示のステップを踏む。
 

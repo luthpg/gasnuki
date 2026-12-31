@@ -268,7 +268,7 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 
 #### ローカル Mock 境界チェック（`validateBoundary`）
 
-GAS 本番の `google.script.run` では、生の `Date`・`Function`・循環参照などを引数に渡すとクライアント側で同期 `TypeError` になり、戻り値に含めるとエラーを出さず丸ごと `null` になります。`getPromisedServerScripts` は `mockupFunctions` 実行時（ローカル開発・テスト環境のみ）に既定で `validateBoundary: 'warn'` を有効にしており、型チェックをすり抜ける余剰プロパティや循環参照、モック戻り値の生 `Date` を事前に警告します（本番 GAS 実行時は一切動作しません）。
+GAS 本番の `google.script.run` では、生の `Date`・`Function`・`BigInt`・`Map`・`Set`・`RegExp`・TypedArray（`Uint8Array` 等）・循環参照などを引数に渡すとクライアント側で同期例外になり、戻り値に含めるとエラーを出さず `null`・文字列・`{}` へサイレント変換されます。`getPromisedServerScripts` は `mockupFunctions` 実行時（ローカル開発・テスト環境のみ）に既定で `validateBoundary: 'warn'` を有効にしており、型チェックをすり抜ける余剰プロパティや非対応型、循環参照、モック戻り値の生オブジェクトを事前に警告します（本番 GAS 実行時は一切動作しません）。
 
 ```ts
 export const gas = getPromisedServerScripts<ServerScripts>({
@@ -302,6 +302,25 @@ const result = await gas.searchEvents(
   serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
 );
 ```
+
+#### 実機 `google.script.run` の境界仕様と制約
+
+本番 GAS の `google.script.run` では、引数（Client → Server）と戻り値（Server → Client）で非対称なシリアライズ変換が発生します。既定有効の `strictRunTypes` による呼び出し型チェックとあわせ、プレーン JSON 以外の値を扱う場合は明示的な `serialize()` / `deserialize()`（または `taggedSerializer`）を使用してください。
+
+| 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
+| --- | --- | --- |
+| `BigInt(1)` | 同期例外（`Error: Unknown type: bigint`） | 文字列 `"1"` に自動キャスト |
+| `Map` / `Set` / `RegExp` | 同期例外（`TypeError: Failed due to illegal value in property: 0`） | 空オブジェクト `{}` に減衰 |
+| `Uint8Array`（TypedArray） | 同期例外（`TypeError: Failed due to illegal value in property: 0`） | 非対応 |
+| `{ a: undefined, b: 1 }` | キー `a` 削除（`{ b: 1 }`） | キー `a` 残存・`null` 化（`{ a: null, b: 1 }`） |
+| `undefined`（トップレベル） | — | `null` に変換 |
+| `NaN` / `Infinity` | `null` に変換 | `null` に変換 |
+| `-0` | `0` に変換 | — |
+| `[1, , 3]`（疎配列） | `[1, null, 3]`（`null` 補填） | — |
+| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信 |
+
+- **`withFailureHandler` のエラー伝播制約**: サーバー関数が `Error` をスローした場合、RPC 境界を越える際に `stack`・`cause`・カスタム `Error` サブクラスの独自プロパティは欠落します（通常は `message` のみ伝播）。構造化されたエラーコードや詳細情報を渡したい場合は、プレーンな結果オブジェクトを返すか `taggedSerializer` を利用してください。
+- **HTML `<form>` 単一引数特例の扱い方針**: `google.script.run` は `HTMLFormElement` を**単独のトップレベル引数**として渡す場合（例: `gas.submitForm(formEl)`）のみ許可します。他引数との併用、オブジェクト内へのネスト、戻り値としての返却はいずれも不可であり、静的診断および `validateBoundary` の双方で警告・検知対象としています。
 
 ### 静的 RPC 境界診断 & CI 最新性検証（`--check` / `--strict`）
 

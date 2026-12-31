@@ -1246,6 +1246,70 @@ describe('getPromisedServerScripts', () => {
       expect(Object.keys(gas)).toEqual(['foo']);
       expect(gas.bar).toBeUndefined();
     });
+
+    it('BigInt・Map・Set・RegExp・Uint8Array の方向別（arg / return）違反理由が実機 GAS 挙動と一致すること', async () => {
+      (globalThis as any).google = undefined;
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      const gas = getPromisedServerScripts<{
+        echo: (payload: unknown) => unknown;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          echo: async () => ({
+            big: BigInt(1),
+            map: new Map([['k', 1]]),
+            set: new Set([1]),
+            re: /gas/i,
+            bytes: new Uint8Array([1, 2, 3]),
+          }),
+        },
+      });
+
+      await gas.echo({
+        big: BigInt(1),
+        map: new Map([['k', 1]]),
+        set: new Set([1]),
+        re: /gas/i,
+        bytes: new Uint8Array([1, 2, 3]),
+      });
+
+      const byKey = new Map(
+        violations.map((v) => [`${v.direction}:${v.path}`, v.reason]),
+      );
+
+      expect(byKey.get('arg:args[0].big')).toContain(
+        'throws Error synchronously',
+      );
+      expect(byKey.get('arg:args[0].map')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].set')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].re')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].bytes')).toContain(
+        'Uint8Array is prohibited by google.script.run (throws TypeError synchronously in GAS).',
+      );
+
+      expect(byKey.get('return:return.big')).toContain(
+        'silently coerced to string',
+      );
+      expect(byKey.get('return:return.map')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.set')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.re')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.bytes')).toContain(
+        'Uint8Array is not supported by google.script.run return values.',
+      );
+    });
   });
 
   describe('双方向シリアライズ（引数 serialize + 戻り値自動 deserialize）', () => {
