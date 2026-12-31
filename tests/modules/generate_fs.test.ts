@@ -413,4 +413,65 @@ describe('generateAppsScriptTypes (real filesystem)', () => {
       'getPayload(): { v: number };',
     );
   });
+
+  it('外部共有型ファイルを削除して再生成した後、同じパスへ再作成してもキャッシュが誤一致せず再生成されること', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'shared'), { recursive: true });
+
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const sharedPath = path.join(root, 'shared', 'dto.ts');
+    const serverPath = path.join(root, 'server', 'api.ts');
+    const outFile = path.join(root, 'types', 'appsscript.ts');
+
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          strict: true,
+        },
+      }),
+    );
+    fs.writeFileSync(sharedPath, 'export type Payload = { v: string };\n');
+    fs.writeFileSync(
+      serverPath,
+      `import type { Payload } from '../shared/dto';\nexport function getPayload(): Pick<Payload, 'v'> { return { v: 'a' }; }\n`,
+    );
+
+    const runOpts = {
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: true,
+      quiet: true,
+    };
+
+    // 1. Initial generation tracks shared/dto.ts
+    await generateAppsScriptTypes(runOpts);
+    expect(fs.readFileSync(outFile, 'utf-8')).toContain(
+      'getPayload(): { v: string };',
+    );
+
+    // 2. Delete shared/dto.ts and regenerate (caches missing-file state)
+    fs.unlinkSync(sharedPath);
+    let depsWhileMissing: string[] = [];
+    await generateAppsScriptTypes({
+      ...runOpts,
+      onDependenciesResolved: (deps) => {
+        depsWhileMissing = deps;
+      },
+    });
+    expect(depsWhileMissing).toContain(path.resolve(sharedPath));
+
+    // 3. Recreate shared/dto.ts with a new type and regenerate
+    fs.writeFileSync(sharedPath, 'export type Payload = { v: number };\n');
+    await generateAppsScriptTypes(runOpts);
+    expect(fs.readFileSync(outFile, 'utf-8')).toContain(
+      'getPayload(): { v: number };',
+    );
+  });
 });

@@ -1118,9 +1118,10 @@ export const generateAppsScriptTypes = async ({
   }
 
   const cacheKey = absoluteOutputFile;
+  const previousCache = generationCache.get(cacheKey);
 
   if (cache && !check) {
-    const cached = generationCache.get(cacheKey);
+    const cached = previousCache;
     if (cached) {
       const sameTsConfigs =
         cached.tsConfigFiles.length === tsConfigFiles.length &&
@@ -2602,6 +2603,24 @@ export const generateAppsScriptTypes = async ({
     }
     for (const sf of project.getSourceFiles()) {
       recordDependency(sf.getFilePath(), sf.getFullText());
+    }
+    if (previousCache) {
+      for (const prevDep of previousCache.dependencyFiles) {
+        const resolvedPrev = path.resolve(prevDep);
+        if (
+          dependencyFileSet.has(resolvedPrev) ||
+          isInsideSrcDir(resolvedPrev) ||
+          isBuiltInLibFile(resolvedPrev) ||
+          resolvedPrev.includes('node_modules') ||
+          normalizePathForCompare(resolvedPrev) === normalizedOutputFile
+        ) {
+          continue;
+        }
+        if (!fs.existsSync(resolvedPrev)) {
+          dependencyFileSet.add(resolvedPrev);
+          dependencyContents.set(resolvedPrev, '__MISSING__');
+        }
+      }
     }
   }
   const dependencyFiles = [...dependencyFileSet].sort((a, b) =>
