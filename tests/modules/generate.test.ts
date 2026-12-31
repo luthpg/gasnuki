@@ -3802,6 +3802,11 @@ export function withFnDefaultBeforeRequired(
       `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";
 export function getLiteral(): ImportLikeLiteral {
   return 'import("foo").Bar';
+}
+export function getDirectLiteral(
+  input: 'import("foo").Bar' | "import('baz').default.Qux",
+): 'import("foo").Bar' {
+  return input === 'import("foo").Bar' ? input : 'import("foo").Bar';
 }`,
     );
 
@@ -3817,5 +3822,8 @@ export function getLiteral(): ImportLikeLiteral {
       `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";`,
     );
     expect(writtenContent).toContain('getLiteral(): ImportLikeLiteral;');
+    expect(writtenContent).toContain(
+      `getDirectLiteral(input: 'import("foo").Bar' | "import('baz').default.Qux"): 'import("foo").Bar';`,
+    );
   });
 });

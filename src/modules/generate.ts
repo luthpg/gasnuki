@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { consola } from 'consola';
 import {
@@ -41,6 +42,7 @@ const generationCache = new Map<
     strictRunTypes: boolean;
     diagnostics: RpcDiagnostic[];
     dependencyFiles: string[];
+    tsConfigFiles: string[];
   }
 >();
 
@@ -61,8 +63,56 @@ const emitDiagnostics = (
   return errorCount;
 };
 
+const isExistingFile = (filePath: string): boolean => {
+  try {
+    return (
+      fs.existsSync(filePath) &&
+      (typeof fs.statSync !== 'function' || fs.statSync(filePath).isFile())
+    );
+  } catch {
+    return false;
+  }
+};
+
+const resolveTsConfigExtends = (
+  current: string,
+  ext: string,
+): string | undefined => {
+  if (ext.startsWith('.') || path.isAbsolute(ext)) {
+    const resolved = path.isAbsolute(ext)
+      ? path.resolve(ext)
+      : path.resolve(path.dirname(current), ext);
+    const candidates = resolved.endsWith('.json')
+      ? [resolved]
+      : [`${resolved}.json`, resolved, path.join(resolved, 'tsconfig.json')];
+    return candidates.find(isExistingFile);
+  }
+
+  // Package specifier (e.g. "@tsconfig/node22/tsconfig.json" or "my-config")
+  try {
+    const req = createRequire(current);
+    const specifiers = ext.endsWith('.json')
+      ? [ext]
+      : [ext, `${ext}.json`, `${ext}/tsconfig.json`];
+    for (const spec of specifiers) {
+      try {
+        const resolved = req.resolve(spec);
+        if (isExistingFile(resolved)) {
+          return resolved;
+        }
+      } catch {
+        // Try next candidate specifier
+      }
+    }
+  } catch {
+    // Ignore unresolvable package specifiers
+  }
+
+  return undefined;
+};
+
 /**
- * Collects existing tsconfig files (and any local `extends` chain) to track for cache invalidation.
+ * Collects existing tsconfig files (and any `extends` chain including relative, absolute, and package specifiers) to track for cache invalidation.
  */
 const collectTsConfigChain = (tsConfigPath: string): string[] => {
   const visited = new Set<string>();
@@ -73,7 +123,7 @@ const collectTsConfigChain = (tsConfigPath: string): string[] => {
     if (!current || visited.has(current)) {
       continue;
     }
-    if (!fs.existsSync(current)) {
+    if (!isExistingFile(current)) {
       continue;
     }
     visited.add(current);
@@ -88,18 +138,12 @@ const collectTsConfigChain = (tsConfigPath: string): string[] => {
           ? [extendsVal]
           : [];
       for (const ext of extendsList) {
-        if (typeof ext !== 'string' || !ext.startsWith('.')) {
+        if (typeof ext !== 'string' || ext.length === 0) {
           continue;
         }
-        const resolved = path.resolve(path.dirname(current), ext);
-        const candidates = resolved.endsWith('.json')
-          ? [resolved]
-          : [`${resolved}.json`, resolved];
-        for (const candidate of candidates) {
-          if (fs.existsSync(candidate)) {
-            queue.push(candidate);
-            break;
-          }
+        const resolvedExt = resolveTsConfigExtends(current, ext);
+        if (resolvedExt) {
+          queue.push(resolvedExt);
         }
       }
     } catch {
@@ -978,16 +1022,20 @@ export const generateAppsScriptTypes = async ({
   if (cache && !check) {
     const cached = generationCache.get(cacheKey);
     if (cached) {
-      const currentHash = computeSourceHash(
-        sourceFiles,
-        cached.dependencyFiles,
-      );
+      const sameTsConfigs =
+        cached.tsConfigFiles.length === tsConfigFiles.length &&
+        cached.tsConfigFiles.every((file, idx) => file === tsConfigFiles[idx]);
+      const currentHash = sameTsConfigs
+        ? computeSourceHash(sourceFiles, cached.dependencyFiles)
+        : '';
       if (
+        sameTsConfigs &&
         cached.hash === currentHash &&
         cached.diagnosticsKey === diagnosticsKey &&
         cached.strictRunTypes === strictRunTypes &&
         fs.existsSync(absoluteOutputFile)
       ) {
+        onDependenciesResolved?.(cached.dependencyFiles);
         const cachedErrorCount = emitDiagnostics(
           cached.diagnostics,
           projectPath,
@@ -1006,7 +1054,6 @@ export const generateAppsScriptTypes = async ({
             `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
           );
         }
-        onDependenciesResolved?.(cached.dependencyFiles);
         return;
       }
     }
@@ -2377,6 +2424,11 @@ export const generateAppsScriptTypes = async ({
   );
 
   let checkFailed = false;
+  const normalizePathForCompare = (filePath: string): string => {
+    const resolved = path.resolve(filePath);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const normalizedOutputFile = normalizePathForCompare(absoluteOutputFile);
   const dependencyFileSet = new Set<string>(tsConfigFiles);
   if (!projectInstance) {
     const programFiles = project
@@ -2393,6 +2445,9 @@ export const generateAppsScriptTypes = async ({
         continue;
       }
       const resolvedPath = path.resolve(sfPath);
+      if (normalizePathForCompare(resolvedPath) === normalizedOutputFile) {
+        continue;
+      }
       if (fs.existsSync(resolvedPath)) {
         dependencyFileSet.add(resolvedPath);
       }
@@ -2401,6 +2456,7 @@ export const generateAppsScriptTypes = async ({
   const dependencyFiles = [...dependencyFileSet].sort((a, b) =>
     a.localeCompare(b),
   );
+  onDependenciesResolved?.(dependencyFiles);
 
   if (check) {
     // Verify existing file without modifying disk or cache
@@ -2456,6 +2512,7 @@ export const generateAppsScriptTypes = async ({
         strictRunTypes,
         diagnostics: boundaryDiagnostics,
         dependencyFiles,
+        tsConfigFiles,
       });
     } else {
       generationCache.delete(cacheKey);
@@ -2483,6 +2540,4 @@ export const generateAppsScriptTypes = async ({
           : `RPC boundary diagnostics failed with ${diagnosticErrorCount} error(s).`;
     throw new GasnukiValidationError(message, kind);
   }
-
-  onDependenciesResolved?.(dependencyFiles);
 };

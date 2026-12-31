@@ -71,8 +71,8 @@ jobs:
       - name: Guard workflow_dispatch publish
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run != true
         run: |
-          if [ "${{ github.ref }}" != "refs/heads/main" ]; then
-            echo "Error: Non-dry-run workflow_dispatch publish is only allowed from 'main' (got ${{ github.ref }})." >&2
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "Error: Non-dry-run workflow_dispatch publish is only allowed from 'main' (got $GITHUB_REF)." >&2
             exit 1
           fi
 

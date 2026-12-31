@@ -154,4 +154,196 @@ describe('generateAppsScriptTypes (real filesystem)', () => {
     const thirdOutput = fs.readFileSync(outFile, 'utf-8');
     expect(thirdOutput).toContain('getItem(): { id: number };');
   });
+
+  it('tsconfig.json の extends（絶対パス・パッケージ指定子）が依存ファイルとして追跡されること', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'node_modules', 'fake-tsconfig-pkg'), {
+      recursive: true,
+    });
+
+    const absBasePath = path.join(root, 'tsconfig.abs-base.json');
+    const pkgBasePath = path.join(
+      root,
+      'node_modules',
+      'fake-tsconfig-pkg',
+      'tsconfig.json',
+    );
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const serverPath = path.join(root, 'server', 'api.ts');
+
+    fs.writeFileSync(
+      absBasePath,
+      JSON.stringify({ compilerOptions: { target: 'ES2022' } }),
+    );
+    fs.writeFileSync(
+      pkgBasePath,
+      JSON.stringify({ compilerOptions: { strict: true } }),
+    );
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        extends: [absBasePath, 'fake-tsconfig-pkg'],
+      }),
+    );
+    fs.writeFileSync(
+      serverPath,
+      'export function ping(): string { return "ok"; }\n',
+    );
+
+    const resolvedDeps: string[][] = [];
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: false,
+      quiet: true,
+      onDependenciesResolved: (deps) => resolvedDeps.push(deps),
+    });
+
+    expect(resolvedDeps[0]).toContain(path.resolve(tsconfigPath));
+    expect(resolvedDeps[0]).toContain(path.resolve(absBasePath));
+    expect(resolvedDeps[0]).toContain(path.resolve(pkgBasePath));
+  });
+
+  it('tsconfig.app.json が後から追加された場合も cache: true でキャッシュが無効化され再生成されること', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const tsconfigAppPath = path.join(root, 'tsconfig.app.json');
+    const serverPath = path.join(root, 'server', 'api.ts');
+    const outFile = path.join(root, 'types', 'appsscript.ts');
+
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({ compilerOptions: { target: 'ES2022', strict: true } }),
+    );
+    fs.writeFileSync(
+      serverPath,
+      'export function hello(): string { return "hi"; }\n',
+    );
+
+    const resolvedDeps: string[][] = [];
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: true,
+      quiet: true,
+      onDependenciesResolved: (deps) => resolvedDeps.push(deps),
+    });
+
+    expect(resolvedDeps[0]).toContain(path.resolve(tsconfigPath));
+
+    // Add tsconfig.app.json and write a marker to verify regeneration runs
+    fs.writeFileSync(outFile, '// stale marker\n');
+    fs.writeFileSync(
+      tsconfigAppPath,
+      JSON.stringify({
+        extends: './tsconfig.json',
+        compilerOptions: { strict: true },
+      }),
+    );
+
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: true,
+      quiet: true,
+      onDependenciesResolved: (deps) => resolvedDeps.push(deps),
+    });
+
+    expect(fs.readFileSync(outFile, 'utf-8')).toContain('hello(): string;');
+    expect(resolvedDeps[1]).toContain(path.resolve(tsconfigAppPath));
+  });
+
+  it('サーバーコードが出力先の appsscript.ts を import type しても dependencyFiles に出力ファイル自身が含まれないこと', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'types'), { recursive: true });
+
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const outFile = path.join(root, 'types', 'appsscript.ts');
+    const serverPath = path.join(root, 'server', 'api.ts');
+
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          strict: true,
+        },
+      }),
+    );
+    fs.writeFileSync(outFile, 'export interface ServerScript {}\n');
+    fs.writeFileSync(
+      serverPath,
+      `import type { ServerScript } from '../types/appsscript';\nexport type Ref = ServerScript;\nexport function ping(): string { return 'ok'; }\n`,
+    );
+
+    const resolvedDeps: string[][] = [];
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: false,
+      quiet: true,
+      onDependenciesResolved: (deps) => resolvedDeps.push(deps),
+    });
+
+    expect(resolvedDeps[0]).not.toContain(path.resolve(outFile));
+  });
+
+  it('strict: true で GasnukiValidationError が発生した場合でも onDependenciesResolved が外部依存ファイルを通知すること', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'shared'), { recursive: true });
+
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const sharedPath = path.join(root, 'shared', 'bad.ts');
+    const serverPath = path.join(root, 'server', 'api.ts');
+
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          strict: true,
+        },
+      }),
+    );
+    fs.writeFileSync(sharedPath, 'export type BadId = bigint;\n');
+    fs.writeFileSync(
+      serverPath,
+      `import type { BadId } from '../shared/bad';\nexport function getBadId(): BadId { return 1n; }\n`,
+    );
+
+    const resolvedDeps: string[][] = [];
+    await expect(
+      generateAppsScriptTypes({
+        project: root,
+        srcDir: 'server',
+        outDir: 'types',
+        outputFile: 'appsscript.ts',
+        cache: false,
+        strict: true,
+        quiet: true,
+        onDependenciesResolved: (deps) => resolvedDeps.push(deps),
+      }),
+    ).rejects.toThrow(/RPC boundary diagnostics failed/);
+
+    expect(resolvedDeps).toHaveLength(1);
+    expect(resolvedDeps[0]).toContain(path.resolve(sharedPath));
+    expect(resolvedDeps[0]).toContain(path.resolve(tsconfigPath));
+  });
 });
