@@ -32,7 +32,7 @@ import {
   resolveDiagnosticsConfig,
 } from './diagnostics';
 
-// Module-level cache to store hashes and last diagnostics
+// Module-level cache to store hashes, dependency files, and last diagnostics
 const generationCache = new Map<
   string,
   {
@@ -40,6 +40,7 @@ const generationCache = new Map<
     diagnosticsKey: string;
     strictRunTypes: boolean;
     diagnostics: RpcDiagnostic[];
+    dependencyFiles: string[];
   }
 >();
 
@@ -61,10 +62,60 @@ const emitDiagnostics = (
 };
 
 /**
- * Computes a hash of the source files' content and paths.
+ * Collects existing tsconfig files (and any local `extends` chain) to track for cache invalidation.
+ */
+const collectTsConfigChain = (tsConfigPath: string): string[] => {
+  const visited = new Set<string>();
+  const queue = [path.resolve(tsConfigPath)];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || visited.has(current)) {
+      continue;
+    }
+    if (!fs.existsSync(current)) {
+      continue;
+    }
+    visited.add(current);
+
+    try {
+      const content = fs.readFileSync(current, 'utf-8');
+      const parsed = ts.parseConfigFileTextToJson(current, content);
+      const extendsVal = parsed.config?.extends;
+      const extendsList = Array.isArray(extendsVal)
+        ? extendsVal
+        : typeof extendsVal === 'string'
+          ? [extendsVal]
+          : [];
+      for (const ext of extendsList) {
+        if (typeof ext !== 'string' || !ext.startsWith('.')) {
+          continue;
+        }
+        const resolved = path.resolve(path.dirname(current), ext);
+        const candidates = resolved.endsWith('.json')
+          ? [resolved]
+          : [`${resolved}.json`, resolved];
+        for (const candidate of candidates) {
+          if (fs.existsSync(candidate)) {
+            queue.push(candidate);
+            break;
+          }
+        }
+      }
+    } catch {
+      // Ignore parse/read errors for tsconfig extends traversal
+    }
+  }
+
+  return [...visited].sort((a, b) => a.localeCompare(b));
+};
+
+/**
+ * Computes a hash of the source files' content and paths, plus any extra dependency files.
  */
 const computeSourceHash = (
   sourceFiles: import('ts-morph').SourceFile[],
+  extraFilePaths: readonly string[] = [],
 ): string => {
   const hash = crypto.createHash('md5');
   // Sort files by path to ensure deterministic order
@@ -74,8 +125,32 @@ const computeSourceHash = (
 
   for (const file of sortedFiles) {
     hash.update(file.getFilePath());
+    hash.update('\0');
     hash.update(file.getFullText());
+    hash.update('\0');
   }
+
+  if (extraFilePaths.length > 0) {
+    const uniqueExtra = [...new Set(extraFilePaths)].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    hash.update('__DEPS__\0');
+    for (const filePath of uniqueExtra) {
+      hash.update(filePath);
+      hash.update('\0');
+      if (fs.existsSync(filePath)) {
+        try {
+          hash.update(fs.readFileSync(filePath, 'utf-8'));
+        } catch {
+          hash.update('__UNREADABLE__');
+        }
+      } else {
+        hash.update('__MISSING__');
+      }
+      hash.update('\0');
+    }
+  }
+
   return hash.digest('hex');
 };
 
@@ -375,13 +450,117 @@ const findValueDeclaration = (symbol: MorphSymbol): Node | undefined =>
     .getDeclarations()
     .find((d) => ALLOWED_VALUE_DECLARATION_KINDS.includes(d.getKind()));
 
-// Helper to strip import("...") from types and normalize non-standard GAS Date
-const cleanType = (t: string) =>
-  normalizeGasDateTypeText(
-    t
-      .replace(/import\(".*?"\)\.default\./g, '')
-      .replace(/import\(".*?"\)\./g, ''),
+const stripImportTypeQualifiers = (typeText: string): string => {
+  const prefix = 'type __GasnukiTemp = ';
+  const sf = ts.createSourceFile(
+    '__gasnuki_clean_type.ts',
+    `${prefix}${typeText};`,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
   );
+  const ranges: Array<{ start: number; end: number }> = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportTypeNode(node) && !node.isTypeOf && node.qualifier != null) {
+      let cur: ts.EntityName = node.qualifier;
+      let parent: ts.QualifiedName | null = null;
+      while (ts.isQualifiedName(cur)) {
+        parent = cur;
+        cur = cur.left;
+      }
+      const keepStart =
+        parent != null && ts.isIdentifier(cur) && cur.text === 'default'
+          ? parent.right.getStart(sf)
+          : node.qualifier.getStart(sf);
+      const start = node.getStart(sf) - prefix.length;
+      const end = keepStart - prefix.length;
+      if (start >= 0 && end > start && end <= typeText.length) {
+        ranges.push({ start, end });
+      }
+      if (node.typeArguments) {
+        for (const arg of node.typeArguments) {
+          visit(arg);
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+
+  if (ranges.length === 0) {
+    return typeText;
+  }
+
+  ranges.sort((a, b) => a.start - b.start);
+  let result = '';
+  let last = 0;
+  for (const range of ranges) {
+    if (range.start < last) {
+      continue;
+    }
+    result += typeText.slice(last, range.start);
+    last = range.end;
+  }
+  result += typeText.slice(last);
+  return result;
+};
+
+// Helper to strip import("...") from types (preserving string literal types) and normalize non-standard GAS Date
+const cleanType = (t: string) =>
+  normalizeGasDateTypeText(stripImportTypeQualifiers(t));
+
+const parseTopLevelTypeNode = (typeText: string): ts.TypeNode | null => {
+  const sf = ts.createSourceFile(
+    '__gasnuki_type_check.ts',
+    `type __T = ${typeText};`,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+  const stmt = sf.statements[0];
+  if (stmt && ts.isTypeAliasDeclaration(stmt)) {
+    return stmt.type;
+  }
+  return null;
+};
+
+const hasTopLevelUndefined = (typeText: string): boolean => {
+  const typeNode = parseTopLevelTypeNode(typeText);
+  if (!typeNode) {
+    return false;
+  }
+  if (
+    typeNode.kind === ts.SyntaxKind.UndefinedKeyword ||
+    typeNode.kind === ts.SyntaxKind.AnyKeyword ||
+    typeNode.kind === ts.SyntaxKind.UnknownKeyword
+  ) {
+    return true;
+  }
+  if (ts.isUnionTypeNode(typeNode)) {
+    return typeNode.types.some(
+      (member) =>
+        member.kind === ts.SyntaxKind.UndefinedKeyword ||
+        member.kind === ts.SyntaxKind.AnyKeyword ||
+        member.kind === ts.SyntaxKind.UnknownKeyword,
+    );
+  }
+  return false;
+};
+
+const needsParensInUnion = (typeText: string): boolean => {
+  const typeNode = parseTopLevelTypeNode(typeText);
+  if (!typeNode) {
+    return false;
+  }
+  return (
+    ts.isFunctionTypeNode(typeNode) ||
+    ts.isConstructorTypeNode(typeNode) ||
+    ts.isConditionalTypeNode(typeNode)
+  );
+};
 
 const simplifyType = (type: Type, node: Node): string | null => {
   const aliasSymbol = type.getAliasSymbol();
@@ -452,9 +631,9 @@ const getInterfaceMethodDefinition_ = (
       ? `<${typeParameters.map(formatTypeParameter).join(', ')}>`
       : '';
 
-  const cleanedParameters = node
-    .getParameters()
-    .map((param) => {
+  const params = node.getParameters();
+  const cleanedParameters = params
+    .map((param, index) => {
       const paramName = param.getName();
       let type =
         param.getTypeNode()?.getText() ??
@@ -466,8 +645,36 @@ const getInterfaceMethodDefinition_ = (
         type = simplified;
       }
 
-      const questionToken = param.hasQuestionToken() ? '?' : '';
-      return `${paramName}${questionToken}: ${cleanType(type)}`;
+      const cleaned = cleanType(type);
+
+      if (param.isRestParameter()) {
+        return `...${paramName}: ${cleaned}`;
+      }
+
+      const isOptional = param.hasQuestionToken() || param.hasInitializer();
+      if (!isOptional) {
+        return `${paramName}: ${cleaned}`;
+      }
+
+      const hasFollowingRequired = params
+        .slice(index + 1)
+        .some(
+          (p) =>
+            !p.isRestParameter() &&
+            !p.hasQuestionToken() &&
+            !p.hasInitializer(),
+        );
+
+      if (hasFollowingRequired) {
+        const unionType = hasTopLevelUndefined(cleaned)
+          ? cleaned
+          : needsParensInUnion(cleaned)
+            ? `(${cleaned}) | undefined`
+            : `${cleaned} | undefined`;
+        return `${paramName}: ${unionType}`;
+      }
+
+      return `${paramName}?: ${cleaned}`;
     })
     .join(', ');
 
@@ -521,19 +728,14 @@ export const SIMPLE_TRIGGER_FUNCTION_NAMES = [
   'doPost',
 ];
 
-/**
- * Caches package.json contents to avoid redundant file system reads.
- */
-const packageJsonCache = new Map<
-  string,
-  { path: string; content: any } | null
->();
+type PackageJsonCache = Map<string, { path: string; content: any } | null>;
 
 /**
  * Finds the closest package.json starting from the given directory and traversing up.
  */
 const findPackageJson_ = (
   startDir: string,
+  packageJsonCache: PackageJsonCache,
 ): { path: string; content: any } | null => {
   let currentDir = startDir;
   while (true) {
@@ -628,8 +830,11 @@ const extractExportTypePath_ = (node: unknown): string | null => {
  * Resolves the module specifier for a given file path within node_modules.
  * Uses package.json 'exports' if available, otherwise falls back to 'types'/'typings' or package name.
  */
-const resolveNodeModuleSpecifier_ = (filePath: string): string | null => {
-  const pkg = findPackageJson_(path.dirname(filePath));
+const resolveNodeModuleSpecifier_ = (
+  filePath: string,
+  packageJsonCache: PackageJsonCache,
+): string | null => {
+  const pkg = findPackageJson_(path.dirname(filePath), packageJsonCache);
   if (!pkg) return null;
 
   let packageName = pkg.content.name;
@@ -691,6 +896,7 @@ export const generateAppsScriptTypes = async ({
   strict = false,
   strictRunTypes = true,
   check = false,
+  onDependenciesResolved,
 }: Omit<GenerateOptions, 'watch'> & {
   projectInstance?: Project;
   cache?: boolean;
@@ -704,10 +910,12 @@ export const generateAppsScriptTypes = async ({
    */
   strictRunTypes?: boolean;
   check?: boolean;
-}) => {
+  onDependenciesResolved?: (dependencyFiles: string[]) => void;
+}): Promise<void> => {
   const absoluteSrcDir = path.resolve(projectPath, srcDir);
   const absoluteOutDir = path.resolve(projectPath, outDir);
   const absoluteOutputFile = path.resolve(absoluteOutDir, outputFile);
+  const packageJsonCache: PackageJsonCache = new Map();
   const diagnosticsKey = JSON.stringify(
     resolveDiagnosticsConfig(diagnostics, strict),
   );
@@ -716,6 +924,19 @@ export const generateAppsScriptTypes = async ({
     consola.info('Starting AppsScript type generation with gasnuki...');
     consola.info(`  AppsScript Source Directory: ${absoluteSrcDir}`);
     consola.info(`  Output File: ${absoluteOutputFile}`);
+  }
+
+  if (!projectInstance) {
+    if (!fs.existsSync(absoluteSrcDir)) {
+      throw new Error(
+        `Source directory '${absoluteSrcDir}' does not exist. Check your 'srcDir' option.`,
+      );
+    }
+    if (!fs.statSync(absoluteSrcDir).isDirectory()) {
+      throw new Error(
+        `Source path '${absoluteSrcDir}' is not a directory. Check your 'srcDir' option.`,
+      );
+    }
   }
 
   let tsConfigFilePath = path.resolve(projectPath, 'tsconfig.json');
@@ -743,34 +964,51 @@ export const generateAppsScriptTypes = async ({
     consola.info(`Found ${sourceFiles.length} source file(s).`);
   }
 
-  const currentHash = cache || check ? computeSourceHash(sourceFiles) : '';
+  if (!projectInstance && sourceFiles.length === 0) {
+    throw new Error(
+      `No TypeScript source files (**/*.ts) found in '${absoluteSrcDir}'. Check your 'srcDir' option.`,
+    );
+  }
+
+  const tsConfigFiles = projectInstance
+    ? []
+    : collectTsConfigChain(tsConfigFilePath);
   const cacheKey = absoluteOutputFile;
 
   if (cache && !check) {
     const cached = generationCache.get(cacheKey);
-    if (
-      cached &&
-      cached.hash === currentHash &&
-      cached.diagnosticsKey === diagnosticsKey &&
-      cached.strictRunTypes === strictRunTypes &&
-      fs.existsSync(absoluteOutputFile)
-    ) {
-      const cachedErrorCount = emitDiagnostics(cached.diagnostics, projectPath);
-      if (cachedErrorCount > 0) {
-        consola.error(
-          `[gasnuki] RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+    if (cached) {
+      const currentHash = computeSourceHash(
+        sourceFiles,
+        cached.dependencyFiles,
+      );
+      if (
+        cached.hash === currentHash &&
+        cached.diagnosticsKey === diagnosticsKey &&
+        cached.strictRunTypes === strictRunTypes &&
+        fs.existsSync(absoluteOutputFile)
+      ) {
+        const cachedErrorCount = emitDiagnostics(
+          cached.diagnostics,
+          projectPath,
         );
-        throw new GasnukiValidationError(
-          `RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
-          'diagnostics',
-        );
+        if (cachedErrorCount > 0) {
+          consola.error(
+            `[gasnuki] RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+          );
+          throw new GasnukiValidationError(
+            `RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+            'diagnostics',
+          );
+        }
+        if (!quiet) {
+          consola.success(
+            `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
+          );
+        }
+        onDependenciesResolved?.(cached.dependencyFiles);
+        return;
       }
-      if (!quiet) {
-        consola.success(
-          `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
-        );
-      }
-      return;
     }
   }
 
@@ -839,7 +1077,7 @@ export const generateAppsScriptTypes = async ({
     }
 
     if (sourceFilePath.includes('node_modules')) {
-      return resolveNodeModuleSpecifier_(sourceFilePath);
+      return resolveNodeModuleSpecifier_(sourceFilePath, packageJsonCache);
     }
 
     let modulePath = path
@@ -863,7 +1101,7 @@ export const generateAppsScriptTypes = async ({
     modulePath: string,
   ): SourceFile => {
     const declPath = declarationFile.getFilePath();
-    const pkg = findPackageJson_(path.dirname(declPath));
+    const pkg = findPackageJson_(path.dirname(declPath), packageJsonCache);
     if (!pkg || typeof pkg.content?.name !== 'string') {
       return declarationFile;
     }
@@ -2139,6 +2377,31 @@ export const generateAppsScriptTypes = async ({
   );
 
   let checkFailed = false;
+  const dependencyFileSet = new Set<string>(tsConfigFiles);
+  if (!projectInstance) {
+    const programFiles = project
+      .getProgram()
+      .compilerObject.getSourceFiles()
+      .map((sf) => sf.fileName);
+    const morphFiles = project.getSourceFiles().map((sf) => sf.getFilePath());
+    for (const sfPath of new Set([...programFiles, ...morphFiles])) {
+      if (
+        isInsideSrcDir(sfPath) ||
+        isBuiltInLibFile(sfPath) ||
+        sfPath.includes('node_modules')
+      ) {
+        continue;
+      }
+      const resolvedPath = path.resolve(sfPath);
+      if (fs.existsSync(resolvedPath)) {
+        dependencyFileSet.add(resolvedPath);
+      }
+    }
+  }
+  const dependencyFiles = [...dependencyFileSet].sort((a, b) =>
+    a.localeCompare(b),
+  );
+
   if (check) {
     // Verify existing file without modifying disk or cache
     const normalizeEol = (s: string) => s.replace(/\r\n/g, '\n');
@@ -2186,11 +2449,13 @@ export const generateAppsScriptTypes = async ({
     }
 
     if (cache) {
+      const finalHash = computeSourceHash(sourceFiles, dependencyFiles);
       generationCache.set(cacheKey, {
-        hash: currentHash,
+        hash: finalHash,
         diagnosticsKey,
         strictRunTypes,
         diagnostics: boundaryDiagnostics,
+        dependencyFiles,
       });
     } else {
       generationCache.delete(cacheKey);
@@ -2218,4 +2483,6 @@ export const generateAppsScriptTypes = async ({
           : `RPC boundary diagnostics failed with ${diagnosticErrorCount} error(s).`;
     throw new GasnukiValidationError(message, kind);
   }
+
+  onDependenciesResolved?.(dependencyFiles);
 };

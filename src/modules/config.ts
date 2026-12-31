@@ -12,8 +12,19 @@ import type { GenerateOptions } from '..';
  * Starting in `v1.0.0`, `strictRunTypes` defaults to `true`.
  */
 export type UserConfig = Partial<
-  Omit<GenerateOptions, 'watch' | 'project' | 'check' | 'onWatchCloseError'>
+  Omit<
+    GenerateOptions,
+    'watch' | 'project' | 'check' | 'onWatchCloseError' | 'signal'
+  >
 >;
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+    return false;
+  }
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
 
 /**
  * A helper function to define the gasnuki configuration with type safety.
@@ -71,11 +82,17 @@ export async function loadConfig(
       moduleCache: false,
       interopDefault: true,
     });
-    const configModule: UserConfig = await jiti.import(foundConfigPath, {
+    const configModule: unknown = await jiti.import(foundConfigPath, {
       default: true,
     });
+    if (!isPlainObject(configModule)) {
+      consola.warn?.(
+        `Configuration file ${foundConfigFileName} did not export a plain object. Falling back to default configuration.`,
+      );
+      return {};
+    }
     consola.success(`Loaded configuration from ${foundConfigFileName}`);
-    return configModule;
+    return configModule as UserConfig;
   } catch (error) {
     consola.error(`Error loading ${foundConfigFileName}:`, error);
     if (options?.throwOnError) {

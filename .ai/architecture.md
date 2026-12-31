@@ -14,23 +14,23 @@
 
 ## 内部モジュール構成（`src/modules/`）
 
-- `src/modules/generate.ts`: `ts-morph` の `Project` で GAS サーバー側 `.ts` を解析し、`ServerScripts` 型・外部型インポート・インライン型定義・`clientside.json` を合成して出力ファイルを書き出す（`GoogleAppsScript.Base.Date` は標準 `Date` へ正規化）。MD5 ハッシュ・診断設定・前回診断結果によるメモリキャッシュを保持。
+- `src/modules/generate.ts`: `ts-morph` の `Project` で GAS サーバー側 `.ts` を解析し、`ServerScripts` 型・外部型インポート・インライン型定義・`clientside.json` を合成して出力ファイルを書き出す（`GoogleAppsScript.Base.Date` は標準 `Date` へ正規化）。MD5 ハッシュ（`srcDir` 内ファイル・参照外部共有型・`tsconfig` チェーン）・診断設定・前回診断結果によるメモリキャッシュを保持。`package.json` 探索キャッシュは呼び出し単位のローカル `Map`。
 - `src/modules/diagnostics.ts`: 公開サーバー関数シグネチャに対する静的 AST RPC 境界診断エンジン（`gas-native-object`, `unserialized-type`, `lossy-json-type`, `unsupported-async-function`, `invalid-form-parameter`, `implicit-any-boundary`）。`GasnukiValidationError` を提供。
 - `src/modules/config.ts`: `defineConfig` と `loadConfig`（`gasnuki.config.{ts,mts,cts,js,mjs,cjs}` を `jiti` で読み込む）。
 - `src/modules/cli.ts`: `commander` による CLI オプション定義と、デフォルト値 < 設定ファイル < 明示 CLI オプションの優先順位マージ（ただし `project` / `watch` はランタイム専用フラグのため常に CLI 値・既定値で上書き）。
 - `src/modules/clientside.json`: `.bin/generate.ts` が `.bin/typedef/clientside.d.ts` から生成する中間 JSON（`text` と `strictText` を保持。`.gitignore` 対象。ビルド・テスト前に `pnpm run generate` が必須）。
 
-## ビルド出力構成（`unbuild`）
+## ビルド出力構成（`tsdown`）
 
 - 設定ファイル: `tsdown.config.ts`
 - 出力先: `dist/`（`clean: true`）
 - 出力形式:
-  - ESM（`.mjs`）+ CJS（`.cjs`、Rollup `emitCJS: true`）
-  - 型定義: `declaration: 'compatible'` により `.d.mts`, `.d.cts`, `.d.ts` を出力
-  - 共通チャンク: Node.js 側エントリ（`cli`, `index`, `vite`）で共有される内部モジュールは `dist/shared/gasnuki.*.mjs` / `.cjs` に分割。`rollup.output.hoistTransitiveImports: false` により不要な bare import 巻き上げを抑制。
+  - ESM（`.mjs`）+ CJS（`.cjs`、`format: ['esm', 'cjs']`, `fixedExtension: true`）
+  - 型定義: `dts: true` により `.d.mts`, `.d.cts` を出力し、`onSuccess` で互換用 `dist/index.d.ts` を複製、`publint: true` でパッケージ整合性を自動検証
+  - 共通チャンク: Node.js 側エントリ（`cli`, `index`, `vite`）で共有される内部モジュールは `dist/config-*.mjs` / `.cjs` 等に自動分割。
 
 ## バンドルサイズ構造の前提
 
-- `unbuild` は `dependencies` / `peerDependencies` を external 化するため、npm 公開 tarball 自体は **約 30 KB（展開後約 110 KB）** と軽量。
+- `tsdown` は `dependencies` / `peerDependencies` を external 化するため、npm 公開 tarball 自体は **約 30 KB（展開後約 110 KB）** と軽量。
 - 一方、Bundlephobia 等の計測ツールはデフォルトエントリ `"."` と全 `dependencies` を合算するため、`ts-morph` が同梱する `@ts-morph/common/dist/typescript.js`（raw 約 8.9 MB / Gzip 約 1.57 MB）により約 7 MB Minified / 1.6 MB Gzip と表示される。
 - エンドユーザーのブラウザにバンドルされるのは `./promise`（約 0.54 KB Gzip）と `./json`（約 0.21 KB Gzip）のみであり、Node.js 側依存とは完全に分離されている。

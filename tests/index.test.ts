@@ -570,4 +570,101 @@ describe('generateTypes', () => {
     onSpy.mockRestore();
     offSpy.mockRestore();
   });
+
+  it('watch=true で連続イベントが発生しても再生成が直列実行され、最新トリガーが取りこぼされないこと', async () => {
+    const { watch } = await import('chokidar');
+    const { generateAppsScriptTypes } = await import('../src/modules/generate');
+
+    let readyHandler: (() => Promise<void>) | undefined;
+    let allHandler:
+      | ((event: string, filePath: string) => Promise<void>)
+      | undefined;
+
+    const mockWatcher = {
+      on: vi.fn((event: string, listener: (...args: any[]) => any) => {
+        if (event === 'ready') {
+          readyHandler = listener;
+        } else if (event === 'all') {
+          allHandler = listener;
+        }
+        return mockWatcher;
+      }),
+      add: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const onceSpy = vi
+      .spyOn(process, 'once')
+      .mockImplementation(() => process as any);
+
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    let resolveFirstWatchRun!: () => void;
+    let callCount = 0;
+    (generateAppsScriptTypes as any).mockImplementation(async () => {
+      callCount++;
+      inFlight++;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      if (callCount === 2) {
+        await new Promise<void>((r) => {
+          resolveFirstWatchRun = r;
+        });
+      }
+      inFlight--;
+    });
+
+    await generateTypes({ ...baseOptions, watch: true });
+    await readyHandler?.();
+
+    const p1 = allHandler?.('change', '/project/server/a.ts');
+    const p2 = allHandler?.('change', '/project/server/b.ts');
+    const p3 = allHandler?.('change', '/project/server/c.ts');
+
+    resolveFirstWatchRun();
+    await Promise.all([p1, p2, p3]);
+
+    expect(maxConcurrent).toBe(1);
+    // Initial run (1) + first watch run (2) + coalesced latest pending run (3)
+    expect(callCount).toBe(3);
+
+    onceSpy.mockRestore();
+  });
+
+  it('watch=true で AbortSignal によるプログラム的終了が watcher.close() を呼びリスナーを解除すること', async () => {
+    const { watch } = await import('chokidar');
+    const mockClose = vi.fn().mockResolvedValue(undefined);
+    const mockWatcher = {
+      on: vi.fn().mockReturnThis(),
+      add: vi.fn(),
+      close: mockClose,
+    };
+    (watch as any).mockReturnValueOnce(mockWatcher);
+
+    const onceSpy = vi
+      .spyOn(process, 'once')
+      .mockImplementation(() => process as any);
+    const onSpy = vi
+      .spyOn(process, 'on')
+      .mockImplementation(() => process as any);
+    const offSpy = vi
+      .spyOn(process, 'off')
+      .mockImplementation(() => process as any);
+
+    const controller = new AbortController();
+    await generateTypes({
+      ...baseOptions,
+      watch: true,
+      signal: controller.signal,
+    });
+
+    controller.abort();
+    await new Promise((r) => setTimeout(r, 0));
+
+    expect(mockClose).toHaveBeenCalledTimes(1);
+
+    onceSpy.mockRestore();
+    onSpy.mockRestore();
+    offSpy.mockRestore();
+  });
 });

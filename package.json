@@ -78,7 +78,7 @@
     "check:knowledge": "node scripts/knowledge/check-knowledge-refs.mjs",
     "check:doc-sync": "node scripts/knowledge/check-doc-sync.mjs",
     "pack:check": "npm pack --dry-run --ignore-scripts",
-    "prepublish": "pnpm run generate && pnpm run check && pnpm run test:coverage:update && pnpm run build",
+    "prepublishOnly": "pnpm run generate && pnpm run check && pnpm run test:coverage:update && pnpm run build",
     "pg:react": "pnpm -C playground/react",
     "pg:react-vite": "pnpm -C playground/react-with-vite-plugin",
     "pg:vue": "pnpm -C playground/vue3"

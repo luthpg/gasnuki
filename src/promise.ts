@@ -448,7 +448,7 @@ export function getPromisedServerScripts<
         }
         const mockFunc = mockTarget[method];
         if (!mockFunc) {
-          if (strictMock) {
+          if (strictMock || method === 'then') {
             return undefined;
           } else {
             return async () => {
@@ -510,6 +510,9 @@ export function getPromisedServerScripts<
         };
       }
       if (typeof method !== 'string') {
+        return undefined;
+      }
+      if (method === 'then') {
         return undefined;
       }
       if (!(method in google.script.run)) {

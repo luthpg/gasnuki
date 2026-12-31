@@ -2162,7 +2162,7 @@ export function getAliasedInferred(x = ({ id: '1' } as LocalAsset)) {
       "import type { AssetRecord as LocalAsset } from '../shared/schema';",
     );
     expect(writtenContent).toContain(
-      'getAliasedInferred(x: LocalAsset): LocalAsset;',
+      'getAliasedInferred(x?: LocalAsset): LocalAsset;',
     );
   });
 
@@ -2415,7 +2415,7 @@ export function g<T>(x = y as T) {
     const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
 
     expect(writtenContent).not.toContain('import type {');
-    expect(writtenContent).toContain('g<T>(x: T): T;');
+    expect(writtenContent).toContain('g<T>(x?: T): T;');
   });
 
   it('typeof参照される外部値（const・関数・別名・default・namespace）をimport typeに含め、組み込み値や同関数引数は除外すること', async () => {
@@ -2541,7 +2541,7 @@ export function retQualifiedNs<N>(x: N) {
       'retAliased<T>(x: T): { x: T; fn: typeof T; };',
     );
     expect(writtenContent).toContain(
-      'paramAliased<T>(x: T, cb: typeof T): { x: T; cb: typeof T; };',
+      'paramAliased<T>(x: T, cb?: typeof T): { x: T; cb: typeof T; };',
     );
     expect(writtenContent).toContain(
       'retDefault<U>(x: U): { x: U; fn: typeof U; };',
@@ -2613,7 +2613,7 @@ export function withShadowedUnrenamed<T>(x: T) {
     );
     expect(writtenContent).toContain('getDirectFn(): typeof directFn;');
     expect(writtenContent).toContain(
-      'useDirectFn(cb: typeof directFn): number;',
+      'useDirectFn(cb?: typeof directFn): number;',
     );
     expect(writtenContent).toContain('getViaInternal(): typeof viaInternalFn;');
     expect(writtenContent).toContain(
@@ -3743,5 +3743,79 @@ export function ping<
     expect((writeFileSync as Mock).mock.calls[3][1]).toContain(
       '// clientside strict types',
     );
+  });
+
+  it('残余引数・デフォルト引数・後続必須引数ありのデフォルト引数が正しく型生成されること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/params.ts',
+      `const noop = () => {};
+export function withRest(first: number, ...values: string[]): string {
+  return first + values.join(',');
+}
+export function withDefault(limit = 10, label: string = 'all'): string {
+  return \`\${label}:\${limit}\`;
+}
+export function withDefaultBeforeRequired(
+  a = 10,
+  b: string,
+  c: number | undefined = 5,
+  d: boolean,
+): string {
+  return \`\${a}-\${b}-\${c}-\${d}\`;
+}
+export function withFnDefaultBeforeRequired(
+  cb: () => void = noop,
+  tag: string,
+): string {
+  cb();
+  return tag;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'withRest(first: number, ...values: string[]): string;',
+    );
+    expect(writtenContent).toContain(
+      'withDefault(limit?: number, label?: string): string;',
+    );
+    expect(writtenContent).toContain(
+      'withDefaultBeforeRequired(a: number | undefined, b: string, c: number | undefined, d: boolean): string;',
+    );
+    expect(writtenContent).toContain(
+      'withFnDefaultBeforeRequired(cb: (() => void) | undefined, tag: string): string;',
+    );
+  });
+
+  it('cleanTypeが文字列リテラル型内のimport("...").表記を破壊しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/literal-import.ts',
+      `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";
+export function getLiteral(): ImportLikeLiteral {
+  return 'import("foo").Bar';
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";`,
+    );
+    expect(writtenContent).toContain('getLiteral(): ImportLikeLiteral;');
   });
 });

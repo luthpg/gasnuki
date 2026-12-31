@@ -81,13 +81,16 @@ describe('vite-plugin-gasnuki', () => {
     await vi.advanceTimersByTimeAsync(300);
 
     expect(loadConfig).toHaveBeenCalledWith('/project/root');
-    expect(generateAppsScriptTypes).toHaveBeenCalledWith({
-      srcDir: 'server',
-      outDir: 'types',
-      outputFile: 'appsscript.ts',
-      project: '/project/root',
-      quiet: true, // vite.ts passes quiet: true
-    });
+    expect(generateAppsScriptTypes).toHaveBeenCalledWith(
+      expect.objectContaining({
+        srcDir: 'server',
+        outDir: 'types',
+        outputFile: 'appsscript.ts',
+        project: '/project/root',
+        quiet: true, // vite.ts passes quiet: true
+        onDependenciesResolved: expect.any(Function),
+      }),
+    );
   });
 
   it('should call generator with config from gasnuki.config.ts', async () => {
@@ -353,5 +356,83 @@ describe('vite-plugin-gasnuki', () => {
         strict: true,
       }),
     );
+  });
+
+  it('should trigger regeneration when a tracked external dependency or tsconfig changes', async () => {
+    const addSpy = vi.fn();
+    const serverWithAdd = {
+      ...mockViteServer,
+      watcher: {
+        ...mockViteServer.watcher,
+        on: vi.fn(),
+        add: addSpy,
+      },
+    } as unknown as ViteDevServer;
+
+    (generateAppsScriptTypes as Mock).mockImplementation(async (opts: any) => {
+      opts.onDependenciesResolved?.([
+        '/project/root/shared/types.ts',
+        '/project/root/tsconfig.json',
+      ]);
+    });
+
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteConfig);
+    await plugin.configureServer(serverWithAdd);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(1);
+    expect(addSpy).toHaveBeenCalledWith([
+      '/project/root/shared/types.ts',
+      '/project/root/tsconfig.json',
+    ]);
+
+    const watcherCallback = (serverWithAdd.watcher.on as Mock).mock.calls[0][1];
+    await watcherCallback('change', '/project/root/shared/types.ts');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(2);
+
+    await watcherCallback('change', '/project/root/tsconfig.json');
+    await vi.advanceTimersByTimeAsync(300);
+    expect(generateAppsScriptTypes).toHaveBeenCalledTimes(3);
+  });
+
+  it('should serialize overlapping async regenerations in serve mode', async () => {
+    let inFlight = 0;
+    let maxConcurrent = 0;
+    let resolveFirst!: () => void;
+    let callCount = 0;
+
+    (generateAppsScriptTypes as Mock).mockImplementation(async () => {
+      callCount++;
+      inFlight++;
+      maxConcurrent = Math.max(maxConcurrent, inFlight);
+      if (callCount === 1) {
+        await new Promise<void>((r) => {
+          resolveFirst = r;
+        });
+      }
+      inFlight--;
+    });
+
+    const plugin = getPlugin();
+    await plugin.configResolved(mockViteConfig);
+    await plugin.configureServer(mockViteServer);
+
+    await vi.advanceTimersByTimeAsync(300);
+    expect(callCount).toBe(1);
+
+    const watcherCallback = (mockViteServer.watcher.on as Mock).mock
+      .calls[0][1];
+    await watcherCallback('change', '/project/root/server/a.ts');
+    await vi.advanceTimersByTimeAsync(300);
+    // Still running first call; second should be queued rather than overlapping
+    expect(callCount).toBe(1);
+
+    resolveFirst();
+    await vi.runAllTimersAsync();
+
+    expect(maxConcurrent).toBe(1);
+    expect(callCount).toBe(2);
   });
 });

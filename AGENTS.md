@@ -14,13 +14,13 @@
 
 ## 1. Environment & Verification Commands
 
-- **Package Manager / Runtime**: `pnpm@10.18.3` / Node `>=22.12.0`（`package.json` `engines.node` 準拠）。
+- **Package Manager / Runtime**: `pnpm@12.31.0` / Node `>=22.12.0`（`package.json` `engines.node` 準拠）。
 - **主要コマンド**:
   - `pnpm run generate`: `.bin/typedef/clientside.d.ts` から `src/modules/clientside.json` を生成（ビルド・テスト前に必須）
   - `pnpm run check` / `pnpm run check:lint`: Biome フォーマット＆リント（CI は `check:lint`）
   - `pnpm run typecheck`: `tsc --noEmit` による型チェック
   - `pnpm test` / `pnpm run test:coverage:update`: Vitest 実行 / カバレッジ計測＆READMEバッジ更新
-  - `pnpm run build`: `unbuild` による ESM/CJS/`.d.ts`/`.d.mts`/`.d.cts` ビルド
+  - `pnpm run build`: `tsdown`（+ `publint`）による ESM/CJS/`.d.mts`/`.d.cts`/`.d.ts` ビルド
   - `pnpm run pack:check`: `npm pack --dry-run` による公開 tarball 内容検証
   - `pnpm run check:knowledge`: ナレッジ内リンク・パス・行数の機械検証
   - `pnpm run check:doc-sync`: 変更ファイルに対するドキュメント同期漏れ検査

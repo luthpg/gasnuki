@@ -53,14 +53,7 @@ type _AppsScriptRunMethods = RemoveReturnType<ServerScripts> & {
   withUserObject: <U = unknown>(userObject: U) => _AppsScriptRun;
 };
 
-type _AppsScriptRun = _AppsScriptRunMethods & {
-  /**
-   * @deprecated Calling untyped server functions via an arbitrary string index signature
-   * is deprecated and will be removed in v1.0.0. Enable `strictRunTypes: true` to catch
-   * typos at compile time.
-   */
-  [key: string]: (...args: unknown[]) => unknown;
-};
+type _AppsScriptRun = _AppsScriptRunMethods;
 
 interface _AppsScriptHostEditor {
   /**

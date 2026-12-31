@@ -1,10 +1,9 @@
 # 主要設計判断（ADR 要約）
 
-## ADR-001: `unbuild` による ESM / CJS デュアルビルド採用
+## ADR-001: `tsdown` による ESM / CJS デュアルビルド採用
 
-- **決定**: バンドラに `unbuild` を採用し、`declaration: 'compatible'` + `rollup.emitCJS: true` で `.mjs`, `.cjs`, `.d.mts`, `.d.cts`, `.d.ts` を生成する。
-- **理由**: Node.js CLI / Vite（ESM）と既存 CJS プロジェクトの双方を単一設定でサポートでき、`dependencies` を自動的に external 化できるため。
-- **補足**: `rollup.output.hoistTransitiveImports: false` を設定し、エントリファイル先頭への不要な bare import 巻き上げを防止している。
+- **決定**: バンドラに `tsdown`（Rolldown ベース）を採用し、`format: ['esm', 'cjs']` + `fixedExtension: true` + `dts: true` + `publint: true` で `.mjs`, `.cjs`, `.d.mts`, `.d.cts`（および `onSuccess` による互換用 `dist/index.d.ts`）を生成する。
+- **理由**: Node.js CLI / Vite（ESM）と既存 CJS プロジェクトの双方を単一設定で高速にサポートでき、`dependencies` / `peerDependencies` の自動 external 化と `publint` による `exports` 整合性検証をビルド時に完結できるため。
 
 ## ADR-002: `ts-morph` の採用とクライアント層サブパス分離
 
@@ -24,5 +23,5 @@
 
 ## ADR-005: Node.js 最小サポートバージョンを `>=22.12.0` に統一
 
-- **決定**: `package.json` の `engines.node` を `>=22.12.0` とし、CI / リリースワークフローを Node `22.x` に統一する。
-- **理由**: 依存パッケージの `commander@^15.1.0`（`>=22.12.0`）および開発依存の `vitest@5.1.2`（`^22.12.0 || ^24.0.0 || >=26.0.0`）が Node 22.12 以上を要求するため。
+- **決定**: `package.json` の `engines.node` を `>=22.12.0`、`peerDependencies.vite` を `^7 || ^8` とし、CI は現行アクティブ LTS / 最新系（Node `24.x` / `26.x` および Vite `8`）で継続検証する。
+- **理由**: 依存パッケージの `commander@^15.1.0`（`>=22.12.0`）および開発依存の `vitest@5.1.2`（`^22.12.0 || ^24.0.0 || >=26.0.0`）が Node 22.12 以上を要求するため。下限バージョン（Node 22.12 / Vite 7）は互換サポート方針とする。
