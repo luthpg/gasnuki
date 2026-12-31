@@ -3896,4 +3896,82 @@ export function withArrayDestructuringCollision(
       'withArrayDestructuringCollision(arg0_1: [number, string] | undefined, arg0: boolean): string;',
     );
   });
+
+  it('保持出力される型エイリアスの import() 型だけを根拠に未使用のローカル import を出力しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export type Code = 'ok' | 'err';`,
+    );
+    project.createSourceFile(
+      '/src/preserved-import-type.ts',
+      `export type Response = import('../shared/schema').Code;
+export function ping(): string {
+  return 'pong';
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      "export type Response = import('../shared/schema').Code;",
+    );
+    expect(writtenContent).not.toContain('import type { Code }');
+  });
+
+  it('分割代入引数の typeof 参照と外部値 arg0 との名前衝突を安全に処理すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/values.ts',
+      `export const arg0 = 'external';`,
+    );
+    project.createSourceFile(
+      '/src/destructuring-typeof.ts',
+      `import { arg0 } from '../shared/values';
+export function keepRequiredBinding(
+  { x }: { x: number },
+  y: typeof x,
+): typeof x {
+  return x + y;
+}
+export function resolveDroppedBinding(
+  { x }: { x: number } = { x: 1 },
+  y: typeof x = x,
+): typeof x {
+  return x + y;
+}
+export function avoidExternalTypeofCollision(
+  { x }: { x: number } = { x: 1 },
+  tag: string,
+): typeof arg0 {
+  void x;
+  void tag;
+  return arg0;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'keepRequiredBinding({ x }: { x: number }, y: typeof x): typeof x;',
+    );
+    expect(writtenContent).toContain(
+      'resolveDroppedBinding(arg0?: { x: number }, y?: number): number;',
+    );
+    expect(writtenContent).toContain(
+      'avoidExternalTypeofCollision(arg0_1: { x: number } | undefined, tag: string): typeof arg0;',
+    );
+  });
 });

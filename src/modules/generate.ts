@@ -363,15 +363,6 @@ const collectReferencedNamesFromCode = (
       if (name != null) {
         valueNames.add(name);
       }
-    } else if (ts.isImportTypeNode(node) && node.qualifier != null) {
-      const name = getLeftmostEntityName(node.qualifier);
-      if (name != null) {
-        if (ts.isQualifiedName(node.qualifier)) {
-          namespaceNames.add(name);
-        } else if (!boundTypeParams.has(name)) {
-          typeNames.add(name);
-        }
-      }
     } else if (ts.isComputedPropertyName(node)) {
       const name = getLeftmostExpressionName(node.expression);
       if (name != null) {
@@ -691,12 +682,59 @@ const getInterfaceMethodDefinition_ = (
       ? `<${typeParameters.map(formatTypeParameter).join(', ')}>`
       : '';
 
+  const collectBindingIdentifierNames = (bindingNode: Node): string[] => {
+    const names: string[] = [];
+    for (const elem of bindingNode.getDescendantsOfKind(
+      SyntaxKind.BindingElement,
+    )) {
+      const elemName = elem.getNameNode();
+      if (Node.isIdentifier(elemName)) {
+        names.push(elemName.getText());
+      }
+    }
+    return names;
+  };
+
+  const collectSignatureValueNames = (typeText: string): Set<string> =>
+    collectReferencedNamesFromCode(`type __GasnukiSig = ${typeText};`)
+      .valueNames;
+
   const params = node.getParameters();
-  const usedParamNames = new Set(
-    params
-      .filter((p) => Node.isIdentifier(p.getNameNode()))
-      .map((p) => p.getName()),
-  );
+  const returnTypeNode = node.getReturnTypeNode();
+  const inferredReturnType = node.getReturnType();
+
+  const usedParamNames = new Set<string>();
+  for (const p of params) {
+    const pNameNode = p.getNameNode();
+    if (Node.isIdentifier(pNameNode)) {
+      usedParamNames.add(p.getName());
+    } else {
+      for (const bindingName of collectBindingIdentifierNames(pNameNode)) {
+        usedParamNames.add(bindingName);
+      }
+    }
+    const rawParamType =
+      p.getTypeNode()?.getText() ?? p.getType().getText(node) ?? 'any';
+    for (const vName of collectSignatureValueNames(cleanType(rawParamType))) {
+      usedParamNames.add(vName);
+    }
+  }
+  if (typeParamsString.length > 0) {
+    for (const vName of collectReferencedNamesFromCode(
+      `type __GasnukiSig${typeParamsString} = unknown;`,
+    ).valueNames) {
+      usedParamNames.add(vName);
+    }
+  }
+  const rawReturnTypeForCollision =
+    returnTypeNode?.getText() ??
+    (inferredReturnType.isVoid() ? 'void' : inferredReturnType.getText(node));
+  for (const vName of collectSignatureValueNames(
+    cleanType(rawReturnTypeForCollision),
+  )) {
+    usedParamNames.add(vName);
+  }
+
   const allocateSyntheticParamName = (index: number): string => {
     let candidate = `arg${index}`;
     let suffix = 1;
@@ -706,16 +744,43 @@ const getInterfaceMethodDefinition_ = (
     usedParamNames.add(candidate);
     return candidate;
   };
+
+  const droppedBindingNames = new Set<string>();
+  const referencesDroppedBinding = (typeText: string): boolean => {
+    if (droppedBindingNames.size === 0) {
+      return false;
+    }
+    const referencedValues = collectSignatureValueNames(typeText);
+    for (const vName of referencedValues) {
+      if (droppedBindingNames.has(vName)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
   const cleanedParameters = params
     .map((param, index) => {
       const nameNode = param.getNameNode();
-      const paramName = Node.isIdentifier(nameNode)
-        ? param.getName()
-        : allocateSyntheticParamName(index);
+      const isOptional = param.hasQuestionToken() || param.hasInitializer();
+      let paramName: string;
+      if (Node.isIdentifier(nameNode)) {
+        paramName = param.getName();
+      } else if (!param.isRestParameter() && isOptional) {
+        for (const bindingName of collectBindingIdentifierNames(nameNode)) {
+          droppedBindingNames.add(bindingName);
+        }
+        paramName = allocateSyntheticParamName(index);
+      } else {
+        paramName = param.getName();
+      }
+
+      const rawParamTypeNodeText = param.getTypeNode()?.getText();
       let type =
-        param.getTypeNode()?.getText() ??
-        param.getType().getText(node) ??
-        'any';
+        rawParamTypeNodeText != null &&
+        !referencesDroppedBinding(rawParamTypeNodeText)
+          ? rawParamTypeNodeText
+          : (param.getType().getText(node) ?? 'any');
 
       const simplified = simplifyType(param.getType(), node);
       if (simplified) {
@@ -728,7 +793,6 @@ const getInterfaceMethodDefinition_ = (
         return `...${paramName}: ${cleaned}`;
       }
 
-      const isOptional = param.hasQuestionToken() || param.hasInitializer();
       if (!isOptional) {
         return `${paramName}: ${cleaned}`;
       }
@@ -755,14 +819,15 @@ const getInterfaceMethodDefinition_ = (
     })
     .join(', ');
 
-  const returnTypeNode = node.getReturnTypeNode();
   let returnType: string;
-  const inferredReturnType = node.getReturnType();
 
   const simplifiedReturn = simplifyType(inferredReturnType, node);
   if (simplifiedReturn) {
     returnType = simplifiedReturn;
-  } else if (returnTypeNode != null) {
+  } else if (
+    returnTypeNode != null &&
+    !referencesDroppedBinding(returnTypeNode.getText())
+  ) {
     returnType = returnTypeNode.getText();
   } else {
     if (inferredReturnType.isVoid()) {
@@ -1880,6 +1945,7 @@ export const generateAppsScriptTypes = async ({
   const collectSymbolsFromSyntaxNode = (
     rootNode: Node,
     targetSets: Set<MorphSymbol>[],
+    includeImportTypes = false,
   ) => {
     const typeRefs = [
       ...(Node.isTypeReference(rootNode) ? [rootNode] : []),
@@ -1929,40 +1995,42 @@ export const generateAppsScriptTypes = async ({
       collectReferencedSymbolFromIdentifier(exprNode, targetSets, true);
     }
 
-    const importTypes = [
-      ...(rootNode.getKind() === SyntaxKind.ImportType ? [rootNode] : []),
-      ...rootNode.getDescendantsOfKind(SyntaxKind.ImportType),
-    ];
-    for (const importType of importTypes) {
-      if (!Node.isImportTypeNode(importType)) {
-        continue;
-      }
-      const qualifier = importType.getQualifier();
-      if (!qualifier) {
-        continue;
-      }
-      let targetNameNode: Node = qualifier;
-      while (Node.isQualifiedName(targetNameNode)) {
-        const left = targetNameNode.getLeft();
-        if (Node.isIdentifier(left) && left.getText() === 'default') {
-          targetNameNode = targetNameNode.getRight();
-          break;
+    if (includeImportTypes) {
+      const importTypes = [
+        ...(rootNode.getKind() === SyntaxKind.ImportType ? [rootNode] : []),
+        ...rootNode.getDescendantsOfKind(SyntaxKind.ImportType),
+      ];
+      for (const importType of importTypes) {
+        if (!Node.isImportTypeNode(importType)) {
+          continue;
         }
-        targetNameNode = left;
-      }
-      const sym =
-        targetNameNode.getSymbol() ??
-        importType.getType().getAliasSymbol() ??
-        importType.getType().getSymbol();
-      if (!sym) {
-        continue;
-      }
-      const aliased = sym.getAliasedSymbol() ?? sym;
-      if (importType.isTypeOf()) {
-        externalValueQuerySymbols.add(aliased);
-      }
-      for (const targetSet of targetSets) {
-        targetSet.add(aliased);
+        const qualifier = importType.getQualifier();
+        if (!qualifier) {
+          continue;
+        }
+        let targetNameNode: Node = qualifier;
+        while (Node.isQualifiedName(targetNameNode)) {
+          const left = targetNameNode.getLeft();
+          if (Node.isIdentifier(left) && left.getText() === 'default') {
+            targetNameNode = targetNameNode.getRight();
+            break;
+          }
+          targetNameNode = left;
+        }
+        const sym =
+          targetNameNode.getSymbol() ??
+          importType.getType().getAliasSymbol() ??
+          importType.getType().getSymbol();
+        if (!sym) {
+          continue;
+        }
+        const aliased = sym.getAliasedSymbol() ?? sym;
+        if (importType.isTypeOf()) {
+          externalValueQuerySymbols.add(aliased);
+        }
+        for (const targetSet of targetSets) {
+          targetSet.add(aliased);
+        }
       }
     }
   };
@@ -2138,10 +2206,11 @@ export const generateAppsScriptTypes = async ({
       );
 
       for (const typeParam of funcTypeParams) {
-        collectSymbolsFromSyntaxNode(typeParam, [
-          syntaxFunctionSignatureSymbols,
-          syntaxSymbolsToProcess,
-        ]);
+        collectSymbolsFromSyntaxNode(
+          typeParam,
+          [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+          true,
+        );
       }
 
       const parameters = func.getParameters();
@@ -2149,10 +2218,11 @@ export const generateAppsScriptTypes = async ({
         const paramTypeNode = param.getTypeNode();
         const paramType = param.getType();
         if (paramTypeNode != null) {
-          collectSymbolsFromSyntaxNode(paramTypeNode, [
-            syntaxFunctionSignatureSymbols,
-            syntaxSymbolsToProcess,
-          ]);
+          collectSymbolsFromSyntaxNode(
+            paramTypeNode,
+            [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+            true,
+          );
         } else {
           collectAliasedImportsForInferredText(
             funcSourceFile,
@@ -2168,10 +2238,11 @@ export const generateAppsScriptTypes = async ({
       const returnTypeNode = func.getReturnTypeNode();
       const returnType = func.getReturnType();
       if (returnTypeNode != null) {
-        collectSymbolsFromSyntaxNode(returnTypeNode, [
-          syntaxFunctionSignatureSymbols,
-          syntaxSymbolsToProcess,
-        ]);
+        collectSymbolsFromSyntaxNode(
+          returnTypeNode,
+          [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+          true,
+        );
       } else if (!returnType.isVoid()) {
         collectAliasedImportsForInferredText(
           funcSourceFile,
