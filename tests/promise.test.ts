@@ -544,7 +544,6 @@ describe('getPromisedServerScripts', () => {
       definedMethod: async () => 'real mock',
     };
     const gas = getPromisedServerScripts({
-      // @ts-expect-error テストのために型エラーを無視
       mockupFunctions,
       strictMock: false,
     });
@@ -1246,6 +1245,70 @@ describe('getPromisedServerScripts', () => {
       expect(Object.keys(gas)).toEqual(['foo']);
       expect(gas.bar).toBeUndefined();
     });
+
+    it('BigInt・Map・Set・RegExp・Uint8Array の方向別（arg / return）違反理由が実機 GAS 挙動と一致すること', async () => {
+      (globalThis as any).google = undefined;
+      const violations: import('../src/promise').MockBoundaryViolation[] = [];
+
+      const gas = getPromisedServerScripts<{
+        echo: (payload: unknown) => unknown;
+      }>({
+        onBoundaryViolation: (v) => violations.push(v),
+        mockupFunctions: {
+          echo: async () => ({
+            big: BigInt(1),
+            map: new Map([['k', 1]]),
+            set: new Set([1]),
+            re: /gas/i,
+            bytes: new Uint8Array([1, 2, 3]),
+          }),
+        },
+      });
+
+      await gas.echo({
+        big: BigInt(1),
+        map: new Map([['k', 1]]),
+        set: new Set([1]),
+        re: /gas/i,
+        bytes: new Uint8Array([1, 2, 3]),
+      });
+
+      const byKey = new Map(
+        violations.map((v) => [`${v.direction}:${v.path}`, v.reason]),
+      );
+
+      expect(byKey.get('arg:args[0].big')).toContain(
+        'throws Error synchronously',
+      );
+      expect(byKey.get('arg:args[0].map')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].set')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].re')).toContain(
+        'throws TypeError synchronously',
+      );
+      expect(byKey.get('arg:args[0].bytes')).toContain(
+        'Uint8Array is prohibited by google.script.run (throws TypeError synchronously in GAS).',
+      );
+
+      expect(byKey.get('return:return.big')).toContain(
+        'silently coerced to string',
+      );
+      expect(byKey.get('return:return.map')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.set')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.re')).toContain(
+        'silently degraded to {}',
+      );
+      expect(byKey.get('return:return.bytes')).toContain(
+        'Uint8Array is not supported by google.script.run return values.',
+      );
+    });
   });
 
   describe('双方向シリアライズ（引数 serialize + 戻り値自動 deserialize）', () => {
@@ -1333,6 +1396,32 @@ describe('getPromisedServerScripts', () => {
       expect(res.matchedTags).toBeInstanceOf(Set);
       expect([...res.matchedTags]).toEqual(['gas', 'verified']);
       expect(res.nextCursor).toBe(BigInt(43));
+    });
+
+    it('async サーバー関数（Promise<JsonString<T>>）でも PromisedWithJson が JsonString を展開すること', async () => {
+      const { serialize } = await import('../src/json');
+      (globalThis as any).google = undefined;
+
+      type AsyncScripts = {
+        fetchData: () => Promise<
+          import('../src/json').JsonString<{ at: Date; ok: boolean }>
+        >;
+      };
+
+      const gas = getPromisedServerScripts<AsyncScripts>({
+        parseJson: true,
+        validateBoundary: 'error',
+        mockupFunctions: {
+          fetchData: async () =>
+            serialize({ at: new Date('2026-12-30T00:00:00.000Z'), ok: true }),
+        },
+      });
+
+      const res = await gas.fetchData();
+      const at: Date = res.at;
+      const ok: boolean = res.ok;
+      expect(at).toBeInstanceOf(Date);
+      expect(ok).toBe(true);
     });
   });
 

@@ -174,7 +174,10 @@ export const resolveDiagnosticsConfig = (
       ruleOverrides[ruleId] !== undefined
         ? ruleOverrides[ruleId]
         : defaultForRule;
-    rules[ruleId] = elevate(configured);
+    rules[ruleId] =
+      ruleId === 'unsupported-async-function'
+        ? configured
+        : elevate(configured);
   }
 
   return { serializer, rules };
@@ -503,6 +506,28 @@ const getPromiseInnerSymbolName = (
     (name === 'Promise' || name === 'PromiseLike') &&
     isBuiltinGlobalSymbol(sym, compilerProgram)
   );
+};
+
+const unwrapPromiseReturnType = (
+  type: Type,
+  compilerProgram?: ts.Program,
+): Type | undefined => {
+  let current = type;
+  let unwrapped = false;
+  const seen = new Set<ts.Type>();
+  while (getPromiseInnerSymbolName(current, compilerProgram)) {
+    if (seen.has(current.compilerType)) {
+      return undefined;
+    }
+    seen.add(current.compilerType);
+    const typeArgs = current.getTypeArguments();
+    if (typeArgs.length === 0) {
+      return undefined;
+    }
+    current = typeArgs[0];
+    unwrapped = true;
+  }
+  return unwrapped ? current : undefined;
 };
 
 const isHtmlFormElementType = (
@@ -1305,23 +1330,30 @@ export const analyzeRpcBoundaries = (
       'isAsync' in fnNode && typeof fnNode.isAsync === 'function'
         ? fnNode.isAsync()
         : false;
-    if (isAsync || getPromiseInnerSymbolName(returnType, compilerProgram)) {
+    const isPromiseReturn = getPromiseInnerSymbolName(
+      returnType,
+      compilerProgram,
+    );
+    let returnTypeToInspect: Type | undefined = returnType;
+    if (isAsync || isPromiseReturn) {
       pushDiagnostic(
         'unsupported-async-function',
         fnInfo,
         'return',
         '',
         isAsync ? 'async function' : 'Promise',
-        'google.script.run executes server functions synchronously and does not properly await returned Promises. Make the public server entry function synchronous.',
+        'Google Apps Script APIs are synchronous, so making a public server entry function async is usually unnecessary (GAS V8 resolves top-level Promises before invoking withSuccessHandler, so this stays a warning even in --strict mode).',
         fnInfo.declarationNode,
       );
-      continue;
+      returnTypeToInspect = isPromiseReturn
+        ? unwrapPromiseReturnType(returnType, compilerProgram)
+        : undefined;
     }
 
-    // 3. Check return type
-    if (!returnType.isVoid()) {
+    // 3. Check return type (including the resolved inner type of top-level async/Promise)
+    if (returnTypeToInspect && !returnTypeToInspect.isVoid()) {
       inspectType(
-        returnType,
+        returnTypeToInspect,
         fnInfo,
         'return',
         '',

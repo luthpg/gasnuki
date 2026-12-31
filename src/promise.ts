@@ -19,7 +19,7 @@ export interface MockBoundaryViolation {
 
 export type Promised<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<R>
+    ? (...args: A) => Promise<Awaited<R>>
     : T[K];
 };
 
@@ -27,7 +27,7 @@ type UnwrapJson<T> = T extends JsonString<infer U> ? U : T;
 
 export type PromisedWithJson<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<UnwrapJson<R>>
+    ? (...args: A) => Promise<UnwrapJson<Awaited<R>>>
     : T[K];
 };
 
@@ -37,7 +37,7 @@ export type PartialScriptTypeWithJson<T> = Partial<PromisedWithJson<T>>;
 type MockFunctionsOption<T, IsJson extends boolean> = [IsJson] extends [true]
   ? Partial<{
       [K in keyof T]: T[K] extends (...args: infer A) => infer R
-        ? (...args: A) => Promise<R | UnwrapJson<R>>
+        ? (...args: A) => Promise<Awaited<R> | UnwrapJson<Awaited<R>>>
         : T[K];
     }>
   : PartialScriptType<T>;
@@ -56,8 +56,8 @@ export type GetPromisedServerScriptsOptions<
   strictMock?: boolean;
   /**
    * ローカルモック（`mockupFunctions`）実行時に、GAS 本番 `google.script.run` で失敗または
-   * サイレント `null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・
-   * `RegExp`・`Error`・循環参照・`<form>` 以外の DOM ノード・非プレーンオブジェクト）を検知します。
+   * サイレント変換・`null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・
+   * `RegExp`・`Error`・TypedArray / `ArrayBuffer`・循環参照・`<form>` 以外の DOM ノード・非プレーンオブジェクト）を検知します。
    * 本番 GAS（`google.script.run` 実行時）には実行されません。
    * 副作用を避けるため、データプロパティのみを検査しアクセサ（getter）は実行しません。
    * `parseJson: true` 時にモックが復元済みオブジェクト（`Date` 等）を直接返した場合もデシリアライズ前に検知されます。
@@ -173,7 +173,9 @@ const collectBoundaryViolations = (
       direction,
       path,
       reason:
-        'BigInt is prohibited by google.script.run. Use taggedSerializer or a custom serializer.',
+        direction === 'arg'
+          ? 'BigInt is prohibited by google.script.run (throws Error synchronously in GAS). Use taggedSerializer or a custom serializer.'
+          : 'BigInt is not preserved by google.script.run return values (silently coerced to string in GAS). Use taggedSerializer or a custom serializer.',
     });
     return;
   }
@@ -228,7 +230,9 @@ const collectBoundaryViolations = (
       direction,
       path,
       reason:
-        'Map is not supported by google.script.run. Use taggedSerializer or a custom serializer.',
+        direction === 'arg'
+          ? 'Map is prohibited by google.script.run (throws TypeError synchronously in GAS). Use taggedSerializer or a custom serializer.'
+          : 'Map is not preserved by google.script.run return values (silently degraded to {} in GAS). Use taggedSerializer or a custom serializer.',
     });
     return;
   }
@@ -239,7 +243,9 @@ const collectBoundaryViolations = (
       direction,
       path,
       reason:
-        'Set is not supported by google.script.run. Use taggedSerializer or a custom serializer.',
+        direction === 'arg'
+          ? 'Set is prohibited by google.script.run (throws TypeError synchronously in GAS). Use taggedSerializer or a custom serializer.'
+          : 'Set is not preserved by google.script.run return values (silently degraded to {} in GAS). Use taggedSerializer or a custom serializer.',
     });
     return;
   }
@@ -250,7 +256,9 @@ const collectBoundaryViolations = (
       direction,
       path,
       reason:
-        'RegExp is not supported by google.script.run. Use taggedSerializer or a custom serializer.',
+        direction === 'arg'
+          ? 'RegExp is prohibited by google.script.run (throws TypeError synchronously in GAS). Use taggedSerializer or a custom serializer.'
+          : 'RegExp is not preserved by google.script.run return values (silently degraded to {} in GAS). Use taggedSerializer or a custom serializer.',
     });
     return;
   }
@@ -276,7 +284,10 @@ const collectBoundaryViolations = (
       method,
       direction,
       path,
-      reason: `${describeConstructor(value)} is not supported by google.script.run.`,
+      reason:
+        direction === 'arg'
+          ? `${describeConstructor(value)} is prohibited by google.script.run (throws TypeError synchronously in GAS).`
+          : `${describeConstructor(value)} is not supported by google.script.run return values.`,
     });
     return;
   }

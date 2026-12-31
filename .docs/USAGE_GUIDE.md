@@ -261,7 +261,7 @@ async function fetchData() {
 
 #### ローカル Mock 境界チェック（`validateBoundary`）
 
-`mockupFunctions` 実行時（ローカル開発・テスト環境のみ）、`google.script.run` 本番環境で失敗またはサイレント `null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・`RegExp`・`Error`・循環参照・単独引数以外の `HTMLFormElement` や DOM 要素・非プレーンオブジェクト）を既定で警告します。
+`mockupFunctions` 実行時（ローカル開発・テスト環境のみ）、`google.script.run` 本番環境で失敗またはサイレント変換・`null` 化する値（生の `Date`・`Function`・`Symbol`・`BigInt`・`Map`・`Set`・`RegExp`・`Error`・TypedArray / `ArrayBuffer`・循環参照・単独引数以外の `HTMLFormElement` や DOM 要素・非プレーンオブジェクト）を既定で警告します。引数（Client → Server）と戻り値（Server → Client）それぞれの実機 GAS 挙動に応じたメッセージが出力されます。
 
 ```ts
 export const gas = getPromisedServerScripts<ServerScripts>({
@@ -292,6 +292,25 @@ const res = await gas.searchEvents(
   serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
 );
 ```
+
+#### `google.script.run` 実機境界仕様（非対称シリアライズ・エラー伝播・`<form>` 特例）
+
+GAS 本番環境の `google.script.run` は、クライアントからサーバーへの引数渡しと、サーバーからクライアントへの戻り値返却で挙動が非対称です（2026-12-30 実機検証）。`strictRunTypes`（既定 `true`）による呼び出し保護に加え、`Date` を含む JSON 互換データには標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp` / `BigInt` / `NaN` / `Infinity` / `-0` の厳密な保持には `taggedSerializer`（または対応するカスタムシリアライザ）を利用してください（標準 `serialize()` は `JSON.stringify` を使うため `undefined` プロパティを省略し、`Map` / `Set` / `RegExp` は `{}` になります）。
+
+| 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
+| --- | --- | --- |
+| `BigInt(1)` | 同期例外（`Error: Unknown type: bigint`） | 文字列 `"1"` に自動キャスト |
+| `Map` / `Set` / `RegExp` | 同期例外（`TypeError: Failed due to illegal value in property: 0`） | 空オブジェクト `{}` に減衰 |
+| `Uint8Array`（TypedArray） | 同期例外（`TypeError: Failed due to illegal value in property: 0`） | 非対応 |
+| `{ a: undefined, b: 1 }` | キー `a` 削除（`{ b: 1 }`） | キー `a` 残存・`null` 化（`{ a: null, b: 1 }`） |
+| `undefined`（トップレベル） | — | `null` に変換 |
+| `NaN` / `Infinity` | `null` に変換 | `null` に変換 |
+| `-0` | `0` に変換 | — |
+| `[1, , 3]`（疎配列） | `[1, null, 3]`（`null` 補填） | — |
+| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信（GAS API は同期実行のため静的診断 `unsupported-async-function` は `--strict` 時も警告据え置きとし、解決後の内側型を引き続き検査） |
+
+- **`withFailureHandler` のエラー伝播制約:** サーバー側で `throw new CustomError(...)` のように例外を送出しても、クライアント側の `withFailureHandler`（および `getPromisedServerScripts` の `catch`）へ到達する時点では `stack`・`cause`・カスタムプロパティが失われます。なお、`taggedSerializer` にカスタム `Error` を直接渡しても復元されるのは `name`・`message`・`stack` のみで、業務エラーコードや `cause` は保持されません。これらを安全に返したい場合は、`{ ok: false, code: '...', message: error.message, cause: ... }` のように必要な独自属性をプレーンオブジェクトへ明示的に抽出して返却（必要ならそのプレーンオブジェクトをシリアライズ）することを推奨します。
+- **HTML `<form>` 単一引数特例の方針:** `google.script.run` では `HTMLFormElement` を単独トップレベル引数として渡す場合のみ特別に許容されます。第 2 引数以降との併用、オブジェクトのプロパティへの埋め込み、サーバー戻り値としての返却は実機で失敗するため、`gasnuki` の静的診断（`invalid-form-parameter`）とローカル Mock 境界チェック（`validateBoundary`）の両方で単独トップレベル引数のみ許可する方針としています。
 
 #### JSON ユーティリティの注意点（テストコードから抽出）
 

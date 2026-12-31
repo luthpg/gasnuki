@@ -268,7 +268,7 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 
 #### Local Mock Boundary Validation (`validateBoundary`)
 
-In production GAS, passing raw `Date`, `Function`, or circular objects to `google.script.run` throws a synchronous `TypeError` on the client, and returning them from the server silently turns the entire return value into `null`. When running `mockupFunctions` locally, `getPromisedServerScripts` enables `validateBoundary: 'warn'` by default to catch runtime-only violations (such as excess `Date` properties, circular references, or raw `Date` mock return values) before deployment. It never runs when `google.script.run` is present in production.
+In production GAS, passing raw `Date`, `Function`, `BigInt`, `Map`, `Set`, `RegExp`, TypedArray (`Uint8Array`, etc.), or circular objects to `google.script.run` throws a synchronous exception on the client, and returning them from the server silently turns them into `null`, `string`, or `{}`. When running `mockupFunctions` locally, `getPromisedServerScripts` enables `validateBoundary: 'warn'` by default to catch runtime-only violations (such as excess `Date` properties, `BigInt`/`Map`/`Set`/`RegExp`/TypedArray values, circular references, or raw mock return values) before deployment. It never runs when `google.script.run` is present in production.
 
 ```ts
 export const gas = getPromisedServerScripts<ServerScripts>({
@@ -302,6 +302,25 @@ const result = await gas.searchEvents(
   serialize({ from: new Date('2026-01-01T00:00:00.000Z'), to: new Date('2026-01-31T23:59:59.000Z') }),
 );
 ```
+
+#### Real `google.script.run` Boundary Behavior & Caveats
+
+Production `google.script.run` applies asymmetric serialization between arguments (Client → Server) and return values (Server → Client). Rely on `strictRunTypes` (default `true`) for signature safety; use standard `serialize()` / `deserialize()` for JSON-compatible payloads with `Date` recovery, and use `taggedSerializer` (or a compatible custom serializer) whenever you need to preserve `undefined` object properties, `Map`, `Set`, `RegExp`, `BigInt`, `NaN`/`Infinity`, or `-0` (standard `serialize()` relies on `JSON.stringify`, so it omits `undefined` keys and turns `Map`/`Set`/`RegExp` into `{}`):
+
+| Value / Type | Client → Server (Arguments) | Server → Client (Return Value) |
+| --- | --- | --- |
+| `BigInt(1)` | Throws synchronously (`Error: Unknown type: bigint`) | Silently coerced to string (`"1"`) |
+| `Map` / `Set` / `RegExp` | Throws synchronously (`TypeError: Failed due to illegal value in property: 0`) | Silently degraded to `{}` |
+| `Uint8Array` (TypedArray) | Throws synchronously (`TypeError: Failed due to illegal value in property: 0`) | Not supported |
+| `{ a: undefined, b: 1 }` | Property `a` omitted (`{ b: 1 }`) | Property `a` preserved as `null` (`{ a: null, b: 1 }`) |
+| Top-level `undefined` | — | Coerced to `null` |
+| `NaN` / `Infinity` | Coerced to `null` | Coerced to `null` |
+| `-0` | Coerced to `0` | — |
+| `[1, , 3]` (sparse array) | Filled with `null` (`[1, null, 3]`) | — |
+| Server-side `async function` | — | Resolved value received by `withSuccessHandler` (GAS APIs are synchronous, so `unsupported-async-function` stays a warning even under `--strict`, while the resolved inner return type is still checked) |
+
+- **`withFailureHandler` error propagation limits**: When a server function throws an `Error`, `google.script.run` strips `stack`, `cause`, and custom properties on `Error` subclasses across the RPC boundary (typically preserving only `message`). Note that `taggedSerializer` also restores only `name`, `message`, and `stack` for `Error` instances—it does not preserve `cause` or custom error codes. If you need structured error codes or `cause`, explicitly extract those fields into a plain result object (e.g., `{ ok: false, code, message, cause }`) and return it (or serialize that plain object).
+- **HTML `<form>` sole-argument exception**: `google.script.run` only allows an `HTMLFormElement` when passed as the **sole top-level argument** (e.g., `gas.submitForm(formEl)`). Passing additional arguments alongside `<form>`, nesting it inside an object, or returning it from the server is prohibited and flagged by both static diagnostics and `validateBoundary`.
 
 ### Static RPC Boundary Diagnostics & CI Check Mode
 
