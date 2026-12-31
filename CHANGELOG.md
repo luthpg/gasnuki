@@ -5,6 +5,16 @@ All notable changes to `@ciderjs/gasnuki` are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.1] - 2027-01-01
+
+### Fixed
+- **External dependency & `tsconfig.json` cache/watch tracking**: Tracked external shared type files outside `srcDir` and `tsconfig.json` chains (including `extends` across relative, absolute, and npm package specifiers) in both in-memory cache hashing and CLI/Vite watch mode, including preserving deleted external dependencies as `__MISSING__` so recreating them triggers regeneration.
+- **Serialized watch/Vite regeneration**: Serialized concurrent `generateTypes()` runs with debounced coalescing in CLI watch mode and the Vite plugin to prevent overlapping writes during rapid saves.
+- **Config validation**: Strengthened `gasnuki.config.*` option validation (`srcDir`, `outDir`, `outputFile`, `strictRunTypes`, `cache`, `diagnostics`, etc.) to fail fast with clear error messages on invalid values.
+- **Type generation edge cases**: Replaced regex-based `import(...)` stripping with TypeScript AST traversal (preserving string literal types, type predicates, `typeof import(...)`, and preserved `import()` aliases without unused local imports), and handled optional destructuring parameters (including `typeof` references and external `argN` name collisions).
+- **Proxy thenable safety**: Returned `undefined` for `then` property access on the `getPromisedServerScripts()` Proxy so passing it to `Promise.resolve()` does not misidentify it as a thenable.
+- **Publish workflow hardening**: Hardened `.github/workflows/publish.yml` with `dry_run: true` default on `workflow_dispatch`, main-branch enforcement for non-dry-run manual runs, tarball manifest verification (supporting both npm 11 array and npm 12 object JSON formats), and `prepublishOnly` script naming.
+
 ## [1.0.0] - 2026-12-29
 
 ### Breaking Changes

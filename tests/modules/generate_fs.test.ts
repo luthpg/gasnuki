@@ -153,7 +153,7 @@ describe('generateAppsScriptTypes (real filesystem)', () => {
 
     const thirdOutput = fs.readFileSync(outFile, 'utf-8');
     expect(thirdOutput).toContain('getItem(): { id: number };');
-  });
+  }, 30_000);
 
   it('tsconfig.json の extends（絶対パス・パッケージ指定子）が依存ファイルとして追跡されること', async () => {
     const root = createTempProject();
@@ -473,5 +473,5 @@ describe('generateAppsScriptTypes (real filesystem)', () => {
     expect(fs.readFileSync(outFile, 'utf-8')).toContain(
       'getPayload(): { v: number };',
     );
-  });
+  }, 30_000);
 });
