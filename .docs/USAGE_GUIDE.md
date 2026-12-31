@@ -295,7 +295,7 @@ const res = await gas.searchEvents(
 
 #### `google.script.run` 実機境界仕様（非対称シリアライズ・エラー伝播・`<form>` 特例）
 
-GAS 本番環境の `google.script.run` は、クライアントからサーバーへの引数渡しと、サーバーからクライアントへの戻り値返却で挙動が非対称です（2026-12-30 実機検証）。`strictRunTypes`（既定 `true`）による呼び出し保護に加え、非プレーン型や `undefined` の厳密な保持が必要なケースでは明示的な `serialize()` / `deserialize()` または `taggedSerializer` を利用してください。
+GAS 本番環境の `google.script.run` は、クライアントからサーバーへの引数渡しと、サーバーからクライアントへの戻り値返却で挙動が非対称です（2026-12-30 実機検証）。`strictRunTypes`（既定 `true`）による呼び出し保護に加え、`Date` を含む JSON 互換データには標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp` / `BigInt` / `NaN` / `Infinity` / `-0` の厳密な保持には `taggedSerializer`（または対応するカスタムシリアライザ）を利用してください（標準 `serialize()` は `JSON.stringify` を使うため `undefined` プロパティを省略し、`Map` / `Set` / `RegExp` は `{}` になります）。
 
 | 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
 | --- | --- | --- |
@@ -307,9 +307,9 @@ GAS 本番環境の `google.script.run` は、クライアントからサーバ�
 | `NaN` / `Infinity` | `null` に変換 | `null` に変換 |
 | `-0` | `0` に変換 | — |
 | `[1, , 3]`（疎配列） | `[1, null, 3]`（`null` 補填） | — |
-| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信 |
+| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信（GAS API は同期実行のため静的診断 `unsupported-async-function` は `--strict` 時も警告据え置きとし、解決後の内側型を引き続き検査） |
 
-- **`withFailureHandler` のエラー伝播制約:** サーバー側で `throw new CustomError(...)` のように例外を送出しても、クライアント側の `withFailureHandler`（および `getPromisedServerScripts` の `catch`）へ到達する時点では `stack`・`cause`・カスタムプロパティが失われます。業務エラーコードや詳細データを安全に返したい場合は、例外ではなく `{ ok: false, code: '...', detail: ... }` のようなプレーンオブジェクト返却、または `taggedSerializer` の利用を推奨します。
+- **`withFailureHandler` のエラー伝播制約:** サーバー側で `throw new CustomError(...)` のように例外を送出しても、クライアント側の `withFailureHandler`（および `getPromisedServerScripts` の `catch`）へ到達する時点では `stack`・`cause`・カスタムプロパティが失われます。なお、`taggedSerializer` にカスタム `Error` を直接渡しても復元されるのは `name`・`message`・`stack` のみで、業務エラーコードや `cause` は保持されません。これらを安全に返したい場合は、`{ ok: false, code: '...', message: error.message, cause: ... }` のように必要な独自属性をプレーンオブジェクトへ明示的に抽出して返却（必要ならそのプレーンオブジェクトをシリアライズ）することを推奨します。
 - **HTML `<form>` 単一引数特例の方針:** `google.script.run` では `HTMLFormElement` を単独トップレベル引数として渡す場合のみ特別に許容されます。第 2 引数以降との併用、オブジェクトのプロパティへの埋め込み、サーバー戻り値としての返却は実機で失敗するため、`gasnuki` の静的診断（`invalid-form-parameter`）とローカル Mock 境界チェック（`validateBoundary`）の両方で単独トップレベル引数のみ許可する方針としています。
 
 #### JSON ユーティリティの注意点（テストコードから抽出）

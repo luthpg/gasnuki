@@ -137,7 +137,7 @@ describe('resolveDiagnosticsConfig', () => {
     expect(resolved.rules['implicit-any-boundary']).toBe('off');
   });
 
-  it('strict: true の場合 warn を error に昇格し、明示的な off は維持する', () => {
+  it('strict: true の場合 warn を error に昇格し、明示的な off および unsupported-async-function の warn を維持する', () => {
     const resolved = resolveDiagnosticsConfig(
       {
         rules: {
@@ -150,6 +150,17 @@ describe('resolveDiagnosticsConfig', () => {
     expect(resolved.rules['gas-native-object']).toBe('error');
     expect(resolved.rules['unserialized-type']).toBe('off');
     expect(resolved.rules['implicit-any-boundary']).toBe('error');
+    expect(resolved.rules['unsupported-async-function']).toBe('warn');
+
+    const explicitError = resolveDiagnosticsConfig(
+      {
+        rules: {
+          'unsupported-async-function': 'error',
+        },
+      },
+      true,
+    );
+    expect(explicitError.rules['unsupported-async-function']).toBe('error');
   });
 
   it('diagnostics: false / off で全ルールが無効化される', () => {
@@ -435,6 +446,47 @@ export function invalidFormReturn(): HTMLFormElement {
           d.ruleId === 'invalid-form-parameter',
       ),
     ).toBe(true);
+  });
+
+  it('async / Promise 戻り値でも strict 時に unsupported-async-function は warn 据え置きとし、解決後の内側型（Date 等）は通常どおり検査すること', () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    addGasStubs(project);
+    project.createSourceFile(
+      '/src/async-inner.ts',
+      `
+export async function asyncOk(): Promise<string> {
+  return 'ok';
+}
+export async function asyncWithDate(): Promise<{ createdAt: Date }> {
+  return { createdAt: new Date() };
+}
+`,
+    );
+
+    const diags = analyzeRpcBoundaries(collectPublicFunctions(project), {
+      projectPath: '/',
+      strict: true,
+    });
+
+    const asyncOkDiag = diags.find(
+      (d) =>
+        d.functionName === 'asyncOk' &&
+        d.ruleId === 'unsupported-async-function',
+    );
+    expect(asyncOkDiag?.severity).toBe('warn');
+
+    const asyncDateRule = diags.find(
+      (d) =>
+        d.functionName === 'asyncWithDate' &&
+        d.ruleId === 'unsupported-async-function',
+    );
+    expect(asyncDateRule?.severity).toBe('warn');
+
+    const innerDateDiag = diags.find(
+      (d) =>
+        d.functionName === 'asyncWithDate' && d.ruleId === 'unserialized-type',
+    );
+    expect(innerDateDiag?.severity).toBe('error');
   });
 
   it('同名のユーザー独自型（File / Event / Promise / HTMLFormElement / Date）を組み込み型と誤判定しないこと', () => {

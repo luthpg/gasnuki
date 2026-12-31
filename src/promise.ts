@@ -19,7 +19,7 @@ export interface MockBoundaryViolation {
 
 export type Promised<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<R>
+    ? (...args: A) => Promise<Awaited<R>>
     : T[K];
 };
 
@@ -27,7 +27,7 @@ type UnwrapJson<T> = T extends JsonString<infer U> ? U : T;
 
 export type PromisedWithJson<T> = {
   [K in keyof T]: T[K] extends (...args: infer A) => infer R
-    ? (...args: A) => Promise<UnwrapJson<R>>
+    ? (...args: A) => Promise<UnwrapJson<Awaited<R>>>
     : T[K];
 };
 
@@ -37,7 +37,7 @@ export type PartialScriptTypeWithJson<T> = Partial<PromisedWithJson<T>>;
 type MockFunctionsOption<T, IsJson extends boolean> = [IsJson] extends [true]
   ? Partial<{
       [K in keyof T]: T[K] extends (...args: infer A) => infer R
-        ? (...args: A) => Promise<R | UnwrapJson<R>>
+        ? (...args: A) => Promise<Awaited<R> | UnwrapJson<Awaited<R>>>
         : T[K];
     }>
   : PartialScriptType<T>;

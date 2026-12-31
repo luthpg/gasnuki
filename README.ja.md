@@ -305,7 +305,7 @@ const result = await gas.searchEvents(
 
 #### 実機 `google.script.run` の境界仕様と制約
 
-本番 GAS の `google.script.run` では、引数（Client → Server）と戻り値（Server → Client）で非対称なシリアライズ変換が発生します。既定有効の `strictRunTypes` による呼び出し型チェックとあわせ、プレーン JSON 以外の値を扱う場合は明示的な `serialize()` / `deserialize()`（または `taggedSerializer`）を使用してください。
+本番 GAS の `google.script.run` では、引数（Client → Server）と戻り値（Server → Client）で非対称なシリアライズ変換が発生します。既定有効の `strictRunTypes` による呼び出し型チェックとあわせ、`Date` を含む JSON 互換データの往復には標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp` / `BigInt` / `NaN` / `Infinity` / `-0` の厳密な保持には `taggedSerializer`（または対応するカスタムシリアライザ）を使用してください（標準 `serialize()` は `JSON.stringify` ベースのため `undefined` キーを削除し、`Map` / `Set` / `RegExp` は `{}` になります）。
 
 | 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
 | --- | --- | --- |
@@ -317,9 +317,9 @@ const result = await gas.searchEvents(
 | `NaN` / `Infinity` | `null` に変換 | `null` に変換 |
 | `-0` | `0` に変換 | — |
 | `[1, , 3]`（疎配列） | `[1, null, 3]`（`null` 補填） | — |
-| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信 |
+| サーバー側 `async function` | — | 解決後の値を `withSuccessHandler` で正常受信（GAS API は同期実行のため静的診断 `unsupported-async-function` は `--strict` 時も警告据え置きとし、解決後の内側型を引き続き検査） |
 
-- **`withFailureHandler` のエラー伝播制約**: サーバー関数が `Error` をスローした場合、RPC 境界を越える際に `stack`・`cause`・カスタム `Error` サブクラスの独自プロパティは欠落します（通常は `message` のみ伝播）。構造化されたエラーコードや詳細情報を渡したい場合は、プレーンな結果オブジェクトを返すか `taggedSerializer` を利用してください。
+- **`withFailureHandler` のエラー伝播制約**: サーバー関数が `Error` をスローした場合、RPC 境界を越える際に `stack`・`cause`・カスタム `Error` サブクラスの独自プロパティは欠落します（通常は `message` のみ伝播）。なお、`taggedSerializer` も `Error` について復元するのは `name`・`message`・`stack` のみであり、`cause` や業務エラーコード等の独自属性は保持しません。これらを安全に渡したい場合は、`{ ok: false, code, message, cause }` のように必要な属性をプレーンオブジェクトへ明示的に抽出して返却（必要に応じてそのオブジェクトをシリアライズ）してください。
 - **HTML `<form>` 単一引数特例の扱い方針**: `google.script.run` は `HTMLFormElement` を**単独のトップレベル引数**として渡す場合（例: `gas.submitForm(formEl)`）のみ許可します。他引数との併用、オブジェクト内へのネスト、戻り値としての返却はいずれも不可であり、静的診断および `validateBoundary` の双方で警告・検知対象としています。
 
 ### 静的 RPC 境界診断 & CI 最新性検証（`--check` / `--strict`）

@@ -544,7 +544,6 @@ describe('getPromisedServerScripts', () => {
       definedMethod: async () => 'real mock',
     };
     const gas = getPromisedServerScripts({
-      // @ts-expect-error テストのために型エラーを無視
       mockupFunctions,
       strictMock: false,
     });
@@ -1397,6 +1396,32 @@ describe('getPromisedServerScripts', () => {
       expect(res.matchedTags).toBeInstanceOf(Set);
       expect([...res.matchedTags]).toEqual(['gas', 'verified']);
       expect(res.nextCursor).toBe(BigInt(43));
+    });
+
+    it('async サーバー関数（Promise<JsonString<T>>）でも PromisedWithJson が JsonString を展開すること', async () => {
+      const { serialize } = await import('../src/json');
+      (globalThis as any).google = undefined;
+
+      type AsyncScripts = {
+        fetchData: () => Promise<
+          import('../src/json').JsonString<{ at: Date; ok: boolean }>
+        >;
+      };
+
+      const gas = getPromisedServerScripts<AsyncScripts>({
+        parseJson: true,
+        validateBoundary: 'error',
+        mockupFunctions: {
+          fetchData: async () =>
+            serialize({ at: new Date('2026-12-30T00:00:00.000Z'), ok: true }),
+        },
+      });
+
+      const res = await gas.fetchData();
+      const at: Date = res.at;
+      const ok: boolean = res.ok;
+      expect(at).toBeInstanceOf(Date);
+      expect(ok).toBe(true);
     });
   });
 
