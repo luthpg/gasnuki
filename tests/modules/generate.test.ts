@@ -3854,9 +3854,46 @@ export function copyFn(f: typeof extFn): typeof import('../shared/schema').extFn
     });
 
     const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      "import type { Foo, extFn } from '../shared/schema';",
+    );
     expect(writtenContent).toContain('isFoo(value: unknown): value is Foo;');
     expect(writtenContent).toContain('copyFn(f: typeof extFn): typeof extFn;');
     expect(writtenContent).not.toContain('import("../shared/schema")');
     expect(writtenContent).not.toContain("import('../shared/schema')");
+  });
+
+  it('分割代入の引数に衝突しない通常識別子を割り当て、後続必須引数ありでも有効な型宣言を生成すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/destructuring-params.ts',
+      `export function withObjectDestructuring(
+  { x }: { x: number } = { x: 1 },
+  tag: string,
+): number {
+  return x + tag.length;
+}
+export function withArrayDestructuringCollision(
+  [a, b]: [number, string] = [1, 'a'],
+  arg0: boolean,
+): string {
+  return arg0 ? b : String(a);
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'withObjectDestructuring(arg0: { x: number } | undefined, tag: string): number;',
+    );
+    expect(writtenContent).toContain(
+      'withArrayDestructuringCollision(arg0_1: [number, string] | undefined, arg0: boolean): string;',
+    );
   });
 });

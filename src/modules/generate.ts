@@ -692,9 +692,26 @@ const getInterfaceMethodDefinition_ = (
       : '';
 
   const params = node.getParameters();
+  const usedParamNames = new Set(
+    params
+      .filter((p) => Node.isIdentifier(p.getNameNode()))
+      .map((p) => p.getName()),
+  );
+  const allocateSyntheticParamName = (index: number): string => {
+    let candidate = `arg${index}`;
+    let suffix = 1;
+    while (usedParamNames.has(candidate)) {
+      candidate = `arg${index}_${suffix++}`;
+    }
+    usedParamNames.add(candidate);
+    return candidate;
+  };
   const cleanedParameters = params
     .map((param, index) => {
-      const paramName = param.getName();
+      const nameNode = param.getNameNode();
+      const paramName = Node.isIdentifier(nameNode)
+        ? param.getName()
+        : allocateSyntheticParamName(index);
       let type =
         param.getTypeNode()?.getText() ??
         param.getType().getText(node) ??
@@ -1004,6 +1021,11 @@ export const generateAppsScriptTypes = async ({
     tsConfigFilePath = path.resolve(projectPath, 'tsconfig.app.json');
   }
 
+  const tsConfigChain = projectInstance
+    ? { files: [] as string[], contents: new Map<string, string>() }
+    : collectTsConfigChain(tsConfigFilePath);
+  const tsConfigFiles = tsConfigChain.files;
+
   const project =
     projectInstance ??
     new Project({
@@ -1030,10 +1052,6 @@ export const generateAppsScriptTypes = async ({
     );
   }
 
-  const tsConfigChain = projectInstance
-    ? { files: [] as string[], contents: new Map<string, string>() }
-    : collectTsConfigChain(tsConfigFilePath);
-  const tsConfigFiles = tsConfigChain.files;
   const cacheKey = absoluteOutputFile;
 
   if (cache && !check) {
@@ -1909,6 +1927,43 @@ export const generateAppsScriptTypes = async ({
         exprNode = exprNode.getExpression();
       }
       collectReferencedSymbolFromIdentifier(exprNode, targetSets, true);
+    }
+
+    const importTypes = [
+      ...(rootNode.getKind() === SyntaxKind.ImportType ? [rootNode] : []),
+      ...rootNode.getDescendantsOfKind(SyntaxKind.ImportType),
+    ];
+    for (const importType of importTypes) {
+      if (!Node.isImportTypeNode(importType)) {
+        continue;
+      }
+      const qualifier = importType.getQualifier();
+      if (!qualifier) {
+        continue;
+      }
+      let targetNameNode: Node = qualifier;
+      while (Node.isQualifiedName(targetNameNode)) {
+        const left = targetNameNode.getLeft();
+        if (Node.isIdentifier(left) && left.getText() === 'default') {
+          targetNameNode = targetNameNode.getRight();
+          break;
+        }
+        targetNameNode = left;
+      }
+      const sym =
+        targetNameNode.getSymbol() ??
+        importType.getType().getAliasSymbol() ??
+        importType.getType().getSymbol();
+      if (!sym) {
+        continue;
+      }
+      const aliased = sym.getAliasedSymbol() ?? sym;
+      if (importType.isTypeOf()) {
+        externalValueQuerySymbols.add(aliased);
+      }
+      for (const targetSet of targetSets) {
+        targetSet.add(aliased);
+      }
     }
   };
 
