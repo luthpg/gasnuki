@@ -112,10 +112,14 @@ const resolveTsConfigExtends = (
 };
 
 /**
- * Collects existing tsconfig files (and any `extends` chain including relative, absolute, and package specifiers) to track for cache invalidation.
+ * Collects existing tsconfig files (and any `extends` chain including relative, absolute, and package specifiers)
+ * along with their read contents to track for cache invalidation.
  */
-const collectTsConfigChain = (tsConfigPath: string): string[] => {
+const collectTsConfigChain = (
+  tsConfigPath: string,
+): { files: string[]; contents: Map<string, string> } => {
   const visited = new Set<string>();
+  const contents = new Map<string, string>();
   const queue = [path.resolve(tsConfigPath)];
 
   while (queue.length > 0) {
@@ -130,6 +134,7 @@ const collectTsConfigChain = (tsConfigPath: string): string[] => {
 
     try {
       const content = fs.readFileSync(current, 'utf-8');
+      contents.set(current, content);
       const parsed = ts.parseConfigFileTextToJson(current, content);
       const extendsVal = parsed.config?.extends;
       const extendsList = Array.isArray(extendsVal)
@@ -151,7 +156,10 @@ const collectTsConfigChain = (tsConfigPath: string): string[] => {
     }
   }
 
-  return [...visited].sort((a, b) => a.localeCompare(b));
+  return {
+    files: [...visited].sort((a, b) => a.localeCompare(b)),
+    contents,
+  };
 };
 
 /**
@@ -160,6 +168,7 @@ const collectTsConfigChain = (tsConfigPath: string): string[] => {
 const computeSourceHash = (
   sourceFiles: import('ts-morph').SourceFile[],
   extraFilePaths: readonly string[] = [],
+  inMemoryContents?: ReadonlyMap<string, string>,
 ): string => {
   const hash = crypto.createHash('md5');
   // Sort files by path to ensure deterministic order
@@ -182,7 +191,10 @@ const computeSourceHash = (
     for (const filePath of uniqueExtra) {
       hash.update(filePath);
       hash.update('\0');
-      if (fs.existsSync(filePath)) {
+      const snapshotText = inMemoryContents?.get(filePath);
+      if (snapshotText !== undefined) {
+        hash.update(snapshotText);
+      } else if (fs.existsSync(filePath)) {
         try {
           hash.update(fs.readFileSync(filePath, 'utf-8'));
         } catch {
@@ -495,7 +507,7 @@ const findValueDeclaration = (symbol: MorphSymbol): Node | undefined =>
     .find((d) => ALLOWED_VALUE_DECLARATION_KINDS.includes(d.getKind()));
 
 const stripImportTypeQualifiers = (typeText: string): string => {
-  const prefix = 'type __GasnukiTemp = ';
+  const prefix = 'declare function __gasnukiTemp(...args: any[]): ';
   const sf = ts.createSourceFile(
     '__gasnuki_clean_type.ts',
     `${prefix}${typeText};`,
@@ -503,10 +515,10 @@ const stripImportTypeQualifiers = (typeText: string): string => {
     false,
     ts.ScriptKind.TS,
   );
-  const ranges: Array<{ start: number; end: number }> = [];
+  const ranges: Array<{ start: number; end: number; replacement: string }> = [];
 
   const visit = (node: ts.Node): void => {
-    if (ts.isImportTypeNode(node) && !node.isTypeOf && node.qualifier != null) {
+    if (ts.isImportTypeNode(node) && node.qualifier != null) {
       let cur: ts.EntityName = node.qualifier;
       let parent: ts.QualifiedName | null = null;
       while (ts.isQualifiedName(cur)) {
@@ -520,7 +532,11 @@ const stripImportTypeQualifiers = (typeText: string): string => {
       const start = node.getStart(sf) - prefix.length;
       const end = keepStart - prefix.length;
       if (start >= 0 && end > start && end <= typeText.length) {
-        ranges.push({ start, end });
+        ranges.push({
+          start,
+          end,
+          replacement: node.isTypeOf ? 'typeof ' : '',
+        });
       }
       if (node.typeArguments) {
         for (const arg of node.typeArguments) {
@@ -545,7 +561,7 @@ const stripImportTypeQualifiers = (typeText: string): string => {
     if (range.start < last) {
       continue;
     }
-    result += typeText.slice(last, range.start);
+    result += typeText.slice(last, range.start) + range.replacement;
     last = range.end;
   }
   result += typeText.slice(last);
@@ -1014,9 +1030,10 @@ export const generateAppsScriptTypes = async ({
     );
   }
 
-  const tsConfigFiles = projectInstance
-    ? []
+  const tsConfigChain = projectInstance
+    ? { files: [] as string[], contents: new Map<string, string>() }
     : collectTsConfigChain(tsConfigFilePath);
+  const tsConfigFiles = tsConfigChain.files;
   const cacheKey = absoluteOutputFile;
 
   if (cache && !check) {
@@ -2430,27 +2447,35 @@ export const generateAppsScriptTypes = async ({
   };
   const normalizedOutputFile = normalizePathForCompare(absoluteOutputFile);
   const dependencyFileSet = new Set<string>(tsConfigFiles);
+  const dependencyContents = new Map<string, string>(tsConfigChain.contents);
   if (!projectInstance) {
-    const programFiles = project
-      .getProgram()
-      .compilerObject.getSourceFiles()
-      .map((sf) => sf.fileName);
-    const morphFiles = project.getSourceFiles().map((sf) => sf.getFilePath());
-    for (const sfPath of new Set([...programFiles, ...morphFiles])) {
+    const seenPaths = new Set<string>();
+    const recordDependency = (sfPath: string, text: string) => {
       if (
+        seenPaths.has(sfPath) ||
         isInsideSrcDir(sfPath) ||
         isBuiltInLibFile(sfPath) ||
         sfPath.includes('node_modules')
       ) {
-        continue;
+        return;
       }
+      seenPaths.add(sfPath);
       const resolvedPath = path.resolve(sfPath);
       if (normalizePathForCompare(resolvedPath) === normalizedOutputFile) {
-        continue;
+        return;
       }
       if (fs.existsSync(resolvedPath)) {
         dependencyFileSet.add(resolvedPath);
+        if (!dependencyContents.has(resolvedPath)) {
+          dependencyContents.set(resolvedPath, text);
+        }
       }
+    };
+    for (const sf of project.getProgram().compilerObject.getSourceFiles()) {
+      recordDependency(sf.fileName, sf.getFullText());
+    }
+    for (const sf of project.getSourceFiles()) {
+      recordDependency(sf.getFilePath(), sf.getFullText());
     }
   }
   const dependencyFiles = [...dependencyFileSet].sort((a, b) =>
@@ -2505,7 +2530,11 @@ export const generateAppsScriptTypes = async ({
     }
 
     if (cache) {
-      const finalHash = computeSourceHash(sourceFiles, dependencyFiles);
+      const finalHash = computeSourceHash(
+        sourceFiles,
+        dependencyFiles,
+        dependencyContents,
+      );
       generationCache.set(cacheKey, {
         hash: finalHash,
         diagnosticsKey,

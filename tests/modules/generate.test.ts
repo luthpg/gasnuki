@@ -3826,4 +3826,37 @@ export function getDirectLiteral(
       `getDirectLiteral(input: 'import("foo").Bar' | "import('baz').default.Qux"): 'import("foo").Bar';`,
     );
   });
+
+  it('cleanTypeが型述語と修飾子付きtypeof import(...)の相対パスを正しく除去すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface Foo { id: string; }
+export function extFn(x: number): string { return String(x); }`,
+    );
+    project.createSourceFile(
+      '/src/predicate-and-typeof.ts',
+      `import type { Foo } from '../shared/schema';
+import { extFn } from '../shared/schema';
+export function isFoo(value: unknown): value is import('../shared/schema').Foo {
+  return Boolean(value);
+}
+export function copyFn(f: typeof extFn): typeof import('../shared/schema').extFn {
+  return f;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain('isFoo(value: unknown): value is Foo;');
+    expect(writtenContent).toContain('copyFn(f: typeof extFn): typeof extFn;');
+    expect(writtenContent).not.toContain('import("../shared/schema")');
+    expect(writtenContent).not.toContain("import('../shared/schema')");
+  });
 });

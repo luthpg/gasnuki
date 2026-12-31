@@ -346,4 +346,71 @@ describe('generateAppsScriptTypes (real filesystem)', () => {
     expect(resolvedDeps[0]).toContain(path.resolve(sharedPath));
     expect(resolvedDeps[0]).toContain(path.resolve(tsconfigPath));
   });
+
+  it('生成中に外部依存ファイルが更新された場合も古い出力を新しいハッシュでキャッシュしないこと', async () => {
+    const root = createTempProject();
+    fs.mkdirSync(path.join(root, 'server'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'shared'), { recursive: true });
+
+    const tsconfigPath = path.join(root, 'tsconfig.json');
+    const sharedPath = path.join(root, 'shared', 'dto.ts');
+    const serverPath = path.join(root, 'server', 'api.ts');
+    const outFile = path.join(root, 'types', 'appsscript.ts');
+
+    fs.writeFileSync(
+      tsconfigPath,
+      JSON.stringify({
+        compilerOptions: {
+          target: 'ES2022',
+          module: 'ESNext',
+          moduleResolution: 'Bundler',
+          strict: true,
+        },
+      }),
+    );
+    fs.writeFileSync(sharedPath, 'export type Payload = { v: string };\n');
+    fs.writeFileSync(
+      serverPath,
+      `import type { Payload } from '../shared/dto';\nexport function getPayload(): Pick<Payload, 'v'> { return { v: 'a' }; }\n`,
+    );
+
+    // Simulate external dependency file being saved on disk mid-generation
+    // (after TS program read it, before finalHash is written to cache).
+    let mutatedMidRun = false;
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: true,
+      quiet: true,
+      onDependenciesResolved: () => {
+        if (!mutatedMidRun) {
+          mutatedMidRun = true;
+          fs.writeFileSync(
+            sharedPath,
+            'export type Payload = { v: number };\n',
+          );
+        }
+      },
+    });
+
+    expect(fs.readFileSync(outFile, 'utf-8')).toContain(
+      'getPayload(): { v: string };',
+    );
+
+    // Next watch rerun must detect the newer disk content and regenerate
+    await generateAppsScriptTypes({
+      project: root,
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+      cache: true,
+      quiet: true,
+    });
+
+    expect(fs.readFileSync(outFile, 'utf-8')).toContain(
+      'getPayload(): { v: number };',
+    );
+  });
 });

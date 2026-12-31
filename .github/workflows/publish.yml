@@ -87,7 +87,8 @@ jobs:
           PACK_JSON="$(npm pack --dry-run --json --ignore-scripts)"
           node -e '
             const data = JSON.parse(process.argv[1]);
-            const files = new Set(data[0].files.map((f) => f.path));
+            const entry = Array.isArray(data) ? data[0] : Object.values(data)[0];
+            const files = new Set(entry.files.map((f) => f.path));
             const required = [
               "package.json",
               "README.md",
