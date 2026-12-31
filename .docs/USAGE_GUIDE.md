@@ -1,7 +1,7 @@
 # @ciderjs/gasnuki 使い方ガイド
 
-> **対象バージョン:** 0.5.10  
-> **対象環境:** Node.js + TypeScript / Google Apps Script クライアントサイド開発  
+> **対象バージョン:** 1.0.x  
+> **対象環境:** Node.js `>=22.12.0` + TypeScript / Google Apps Script クライアントサイド開発  
 > **公式リファレンス:** https://ciderlabs.link/docs/gasnuki/
 
 ---
@@ -76,6 +76,10 @@ npm スクリプトとして登録しておくと便利です。
 | `-f, --outputFile <file>` | `appsscript.ts` | 出力ファイル名 |
 | `-w, --watch` | `false` | ファイル変更を監視して自動再生成 |
 | `--no-cache` | — | 生成キャッシュを無効化 |
+| `--check` | `false` | ファイルを書き込まず型定義の最新性を検証（CI 向け） |
+| `--strict` | `false` | RPC 境界診断の警告をエラー扱い |
+| `--no-strict-run-types` | — | 互換用の `[key: string]` インデックスシグネチャを付与（既定 `strictRunTypes: true`） |
+| `--no-diagnostics` | — | 静的 RPC 境界診断を無効化 |
 
 ### 2.3 tsconfig.json に生成ディレクトリを追加
 
@@ -102,7 +106,7 @@ export function sayHello(name: string) {
 }
 ```
 
-> **注意:** 関数名が `_`（アンダースコア）で終わるもの（例: `privateFunction_`）は GAS の慣習に従い、生成対象から**除外**されます。また、`onOpen`, `onEdit`, `onInstall`, `onSelectionChange`, `doGet`, `doPost` などのシンプルトリガー関数も除外されます。
+> **注意:** 対象ファイルは `srcDir` 配下の `**/*.ts`（`**/*.{test,spec}.ts` を除く）です。`srcDir` が存在しない場合や対象 `.ts` ファイルが 0 件の場合は、既存ファイルを上書きせずエラー終了します。また、関数名が `_`（アンダースコア）で終わるもの（例: `privateFunction_`）やシンプルトリガー関数（`onOpen`, `onEdit`, `onInstall`, `onSelectionChange`, `doGet`, `doPost`）は除外されます。なお、実 GAS 環境の `google.script.run` はトップレベル `function` 宣言のみ公開するため、`const fn = () => {}` ではなく `function` 宣言（またはビルド時の関数宣言変換）を推奨します。
 
 #### 型定義を生成
 

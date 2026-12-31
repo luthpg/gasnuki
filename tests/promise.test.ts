@@ -1335,4 +1335,44 @@ describe('getPromisedServerScripts', () => {
       expect(res.nextCursor).toBe(BigInt(43));
     });
   });
+
+  describe('thenable 判定の安全性 (.then アクセス)', () => {
+    it('実 GAS 環境で .then にアクセスしても例外を投げず undefined を返し、async 関数から安全に返却・await できること', async () => {
+      (globalThis as any).google = {
+        script: {
+          run: {
+            withSuccessHandler: vi.fn((cb: (v: unknown) => void) => ({
+              withFailureHandler: vi.fn().mockReturnValue({
+                ping: () => cb('pong'),
+              }),
+            })),
+            ping: vi.fn(),
+          },
+        },
+      };
+
+      const gas = getPromisedServerScripts<{ ping: () => string }>();
+      expect((gas as any).then).toBeUndefined();
+
+      const getClientAsync = async () => gas;
+      const resolved = await getClientAsync();
+      expect(resolved).toBe(gas);
+      expect(await resolved.ping()).toBe('pong');
+    });
+
+    it('モック環境で strictMock: false の場合も .then は undefined を返し警告を出さないこと', async () => {
+      (globalThis as any).google = undefined;
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+      const gas = getPromisedServerScripts<{ ping: () => string }>({
+        strictMock: false,
+      });
+      expect((gas as any).then).toBeUndefined();
+      const resolved = await Promise.resolve(gas);
+      expect(resolved).toBe(gas);
+      expect(warnSpy).not.toHaveBeenCalled();
+
+      warnSpy.mockRestore();
+    });
+  });
 });

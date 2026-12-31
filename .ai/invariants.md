@@ -39,6 +39,7 @@
 
 ## 5. CI/CD・リリース整合性
 
-- `.github/workflows/ci.yml` は Node.js 24.x / 26.x マトリクスで実行し、`actions/checkout` は Doc-Sync 差分取得のため `fetch-depth: 0` を維持する。
-- `.github/workflows/publish.yml` は Node.js 24.x・OIDC Trusted Publisher・最小権限（`contents: read`, `id-token: write`）・`npm publish --provenance --access public --ignore-scripts` を維持する。
+- `.github/workflows/ci.yml` は Node.js 24.x / 26.x マトリクスで実行し、`actions/checkout` は Doc-Sync 差分取得のため `fetch-depth: 0` を維持する（`engines.node >= 22.12.0` / `peerDependencies.vite: ^7 || ^8` の下限は互換サポート方針）。
+- `.github/workflows/publish.yml` は Node.js 24.x・OIDC Trusted Publisher・最小権限（`contents: read`, `id-token: write`）・`workflow_dispatch` の `dry_run` 既定 `true` および `main` 限定ガード・tarball 必須ファイル検証・`npm publish --provenance --access public --ignore-scripts` を維持する。
+- `biome.json` で `src/promise.ts` に対する linter 除外は必要な `suspicious/noExplicitAny` のみに限定し、その他の推奨ルールを維持する。
 - GitHub Actions の外部アクション参照は `gh actions-lock`（`.github/workflows/actions.lock`）でコミット SHA にピン留めする。

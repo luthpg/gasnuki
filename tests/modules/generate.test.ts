@@ -2162,7 +2162,7 @@ export function getAliasedInferred(x = ({ id: '1' } as LocalAsset)) {
       "import type { AssetRecord as LocalAsset } from '../shared/schema';",
     );
     expect(writtenContent).toContain(
-      'getAliasedInferred(x: LocalAsset): LocalAsset;',
+      'getAliasedInferred(x?: LocalAsset): LocalAsset;',
     );
   });
 
@@ -2415,7 +2415,7 @@ export function g<T>(x = y as T) {
     const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
 
     expect(writtenContent).not.toContain('import type {');
-    expect(writtenContent).toContain('g<T>(x: T): T;');
+    expect(writtenContent).toContain('g<T>(x?: T): T;');
   });
 
   it('typeof参照される外部値（const・関数・別名・default・namespace）をimport typeに含め、組み込み値や同関数引数は除外すること', async () => {
@@ -2541,7 +2541,7 @@ export function retQualifiedNs<N>(x: N) {
       'retAliased<T>(x: T): { x: T; fn: typeof T; };',
     );
     expect(writtenContent).toContain(
-      'paramAliased<T>(x: T, cb: typeof T): { x: T; cb: typeof T; };',
+      'paramAliased<T>(x: T, cb?: typeof T): { x: T; cb: typeof T; };',
     );
     expect(writtenContent).toContain(
       'retDefault<U>(x: U): { x: U; fn: typeof U; };',
@@ -2613,7 +2613,7 @@ export function withShadowedUnrenamed<T>(x: T) {
     );
     expect(writtenContent).toContain('getDirectFn(): typeof directFn;');
     expect(writtenContent).toContain(
-      'useDirectFn(cb: typeof directFn): number;',
+      'useDirectFn(cb?: typeof directFn): number;',
     );
     expect(writtenContent).toContain('getViaInternal(): typeof viaInternalFn;');
     expect(writtenContent).toContain(
@@ -3742,6 +3742,236 @@ export function ping<
     expect(writeFileSync).toHaveBeenCalledTimes(4);
     expect((writeFileSync as Mock).mock.calls[3][1]).toContain(
       '// clientside strict types',
+    );
+  });
+
+  it('残余引数・デフォルト引数・後続必須引数ありのデフォルト引数が正しく型生成されること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/params.ts',
+      `const noop = () => {};
+export function withRest(first: number, ...values: string[]): string {
+  return first + values.join(',');
+}
+export function withDefault(limit = 10, label: string = 'all'): string {
+  return \`\${label}:\${limit}\`;
+}
+export function withDefaultBeforeRequired(
+  a = 10,
+  b: string,
+  c: number | undefined = 5,
+  d: boolean,
+): string {
+  return \`\${a}-\${b}-\${c}-\${d}\`;
+}
+export function withFnDefaultBeforeRequired(
+  cb: () => void = noop,
+  tag: string,
+): string {
+  cb();
+  return tag;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'withRest(first: number, ...values: string[]): string;',
+    );
+    expect(writtenContent).toContain(
+      'withDefault(limit?: number, label?: string): string;',
+    );
+    expect(writtenContent).toContain(
+      'withDefaultBeforeRequired(a: number | undefined, b: string, c: number | undefined, d: boolean): string;',
+    );
+    expect(writtenContent).toContain(
+      'withFnDefaultBeforeRequired(cb: (() => void) | undefined, tag: string): string;',
+    );
+  });
+
+  it('cleanTypeが文字列リテラル型内のimport("...").表記を破壊しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/literal-import.ts',
+      `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";
+export function getLiteral(): ImportLikeLiteral {
+  return 'import("foo").Bar';
+}
+export function getDirectLiteral(
+  input: 'import("foo").Bar' | "import('baz').default.Qux",
+): 'import("foo").Bar' {
+  return input === 'import("foo").Bar' ? input : 'import("foo").Bar';
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      `export type ImportLikeLiteral = 'import("foo").Bar' | "import('baz').default.Qux";`,
+    );
+    expect(writtenContent).toContain('getLiteral(): ImportLikeLiteral;');
+    expect(writtenContent).toContain(
+      `getDirectLiteral(input: 'import("foo").Bar' | "import('baz').default.Qux"): 'import("foo").Bar';`,
+    );
+  });
+
+  it('cleanTypeが型述語と修飾子付きtypeof import(...)の相対パスを正しく除去すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export interface Foo { id: string; }
+export function extFn(x: number): string { return String(x); }`,
+    );
+    project.createSourceFile(
+      '/src/predicate-and-typeof.ts',
+      `import type { Foo } from '../shared/schema';
+import { extFn } from '../shared/schema';
+export function isFoo(value: unknown): value is import('../shared/schema').Foo {
+  return Boolean(value);
+}
+export function copyFn(f: typeof extFn): typeof import('../shared/schema').extFn {
+  return f;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      "import type { Foo, extFn } from '../shared/schema';",
+    );
+    expect(writtenContent).toContain('isFoo(value: unknown): value is Foo;');
+    expect(writtenContent).toContain('copyFn(f: typeof extFn): typeof extFn;');
+    expect(writtenContent).not.toContain('import("../shared/schema")');
+    expect(writtenContent).not.toContain("import('../shared/schema')");
+  });
+
+  it('分割代入の引数に衝突しない通常識別子を割り当て、後続必須引数ありでも有効な型宣言を生成すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/src/destructuring-params.ts',
+      `export function withObjectDestructuring(
+  { x }: { x: number } = { x: 1 },
+  tag: string,
+): number {
+  return x + tag.length;
+}
+export function withArrayDestructuringCollision(
+  [a, b]: [number, string] = [1, 'a'],
+  arg0: boolean,
+): string {
+  return arg0 ? b : String(a);
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'withObjectDestructuring(arg0: { x: number } | undefined, tag: string): number;',
+    );
+    expect(writtenContent).toContain(
+      'withArrayDestructuringCollision(arg0_1: [number, string] | undefined, arg0: boolean): string;',
+    );
+  });
+
+  it('保持出力される型エイリアスの import() 型だけを根拠に未使用のローカル import を出力しないこと', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/schema.ts',
+      `export type Code = 'ok' | 'err';`,
+    );
+    project.createSourceFile(
+      '/src/preserved-import-type.ts',
+      `export type Response = import('../shared/schema').Code;
+export function ping(): string {
+  return 'pong';
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      "export type Response = import('../shared/schema').Code;",
+    );
+    expect(writtenContent).not.toContain('import type { Code }');
+  });
+
+  it('分割代入引数の typeof 参照と外部値 arg0 との名前衝突を安全に処理すること', async () => {
+    const project = new Project({ useInMemoryFileSystem: true });
+    project.createSourceFile(
+      '/shared/values.ts',
+      `export const arg0 = 'external';`,
+    );
+    project.createSourceFile(
+      '/src/destructuring-typeof.ts',
+      `import { arg0 } from '../shared/values';
+export function keepRequiredBinding(
+  { x }: { x: number },
+  y: typeof x,
+): typeof x {
+  return x + y;
+}
+export function resolveDroppedBinding(
+  { x }: { x: number } = { x: 1 },
+  y: typeof x = x,
+): typeof x {
+  return x + y;
+}
+export function avoidExternalTypeofCollision(
+  { x }: { x: number } = { x: 1 },
+  tag: string,
+): typeof arg0 {
+  void x;
+  void tag;
+  return arg0;
+}`,
+    );
+
+    const { writeFileSync } = await import('node:fs');
+    await generateAppsScriptTypes({
+      ...opts,
+      projectInstance: project,
+      cache: false,
+    });
+
+    const writtenContent = (writeFileSync as Mock).mock.calls[0][1];
+    expect(writtenContent).toContain(
+      'keepRequiredBinding({ x }: { x: number }, y: typeof x): typeof x;',
+    );
+    expect(writtenContent).toContain(
+      'resolveDroppedBinding(arg0?: { x: number }, y?: number): number;',
+    );
+    expect(writtenContent).toContain(
+      'avoidExternalTypeofCollision(arg0_1: { x: number } | undefined, tag: string): typeof arg0;',
     );
   });
 });

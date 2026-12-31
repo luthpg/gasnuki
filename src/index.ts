@@ -16,6 +16,7 @@ export {
   type DiagnosticsOption,
   GasnukiValidationError,
   type RpcDiagnostic,
+  type ValidationErrorKind,
 } from './modules/diagnostics';
 
 export interface GenerateOptions {
@@ -40,6 +41,10 @@ export interface GenerateOptions {
    * Used by the CLI layer to set a non-zero exit code without calling `process.exit()` in the library.
    */
   onWatchCloseError?: (error: unknown) => void | Promise<void>;
+  /**
+   * Optional `AbortSignal` to programmatically stop `watch: true` mode and close the file watcher.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -61,6 +66,7 @@ export const generateTypes = async ({
   strictRunTypes,
   check,
   onWatchCloseError,
+  signal,
 }: GenerateOptions): Promise<void> => {
   if (watch && check) {
     const message = "Options '--watch' and '--check' cannot be used together.";
@@ -72,7 +78,34 @@ export const generateTypes = async ({
     consola.info('Generation cache is disabled');
   }
 
-  const runGeneration = async (triggeredBy?: string) => {
+  let watcher: ReturnType<typeof chokidar.watch> | null = null;
+  const watchedDependencyFiles = new Set<string>();
+  let latestDependencyFiles: string[] = [];
+
+  const syncWatchedDependencies = (dependencyFiles?: readonly string[]) => {
+    if (dependencyFiles) {
+      latestDependencyFiles = [...dependencyFiles];
+    }
+    if (!watcher || latestDependencyFiles.length === 0) {
+      return;
+    }
+    const newFiles: string[] = [];
+    for (const depFile of latestDependencyFiles) {
+      const normalized = depFile.replace(/\\/g, '/');
+      if (!watchedDependencyFiles.has(normalized)) {
+        watchedDependencyFiles.add(normalized);
+        newFiles.push(normalized);
+      }
+    }
+    if (newFiles.length > 0 && typeof watcher.add === 'function') {
+      watcher.add(newFiles);
+    }
+  };
+
+  let isRunning = false;
+  let pendingTrigger: { triggeredBy?: string } | null = null;
+
+  const executeGeneration = async (triggeredBy?: string) => {
     const reason = triggeredBy ? ` (${triggeredBy})` : '';
     if (!watch) {
       consola.info(
@@ -93,6 +126,7 @@ export const generateTypes = async ({
         strictRunTypes,
         check,
         quiet: watch,
+        ...(watch ? { onDependenciesResolved: syncWatchedDependencies } : {}),
       });
       if (watch) {
         consola.success(`Generated AppsScript types${reason}.`);
@@ -116,21 +150,45 @@ export const generateTypes = async ({
     }
   };
 
+  const runGeneration = async (triggeredBy?: string) => {
+    if (isRunning) {
+      pendingTrigger = { triggeredBy };
+      return;
+    }
+    isRunning = true;
+    try {
+      await executeGeneration(triggeredBy);
+      while (pendingTrigger) {
+        const next = pendingTrigger;
+        pendingTrigger = null;
+        await executeGeneration(next.triggeredBy);
+      }
+    } finally {
+      isRunning = false;
+    }
+  };
+
   await runGeneration();
 
   if (watch) {
+    if (signal?.aborted) {
+      return;
+    }
+
     const sourcePathToWatch = path.resolve(project, srcDir).replace(/\\/g, '/');
     consola.info(
       `Watching for changes in ${sourcePathToWatch}... (Press Ctrl+C to stop)`,
     );
 
-    const watcher = chokidar.watch(sourcePathToWatch, {
+    const activeWatcher = chokidar.watch(sourcePathToWatch, {
       ignored: ['node_modules', 'dist'],
       persistent: true,
       ignoreInitial: true,
     });
+    watcher = activeWatcher;
+    syncWatchedDependencies();
 
-    watcher.on('error', (error: unknown) => {
+    activeWatcher.on('error', (error: unknown) => {
       const message = error instanceof Error ? error.message : String(error);
       consola.error(`Watcher error: ${message}`, error);
     });
@@ -141,9 +199,9 @@ export const generateTypes = async ({
       await runGeneration(relativePath);
     };
 
-    watcher.on('ready', async () => {
+    activeWatcher.on('ready', async () => {
       console.log('...waiting...');
-      watcher.on('all', async (event, filePath) => {
+      activeWatcher.on('all', async (event, filePath) => {
         consola.info(`Watcher is called triggered on ${event}: ${filePath}`);
         await eventHandler(filePath, event);
       });
@@ -157,6 +215,7 @@ export const generateTypes = async ({
         return;
       }
       isClosing = true;
+      signal?.removeEventListener('abort', handleSignal);
       for (const s of signals) {
         process.off(s, handleSignal);
         process.on(s, ignoreSignal);
@@ -164,7 +223,7 @@ export const generateTypes = async ({
       let hasCloseError = false;
       let closeError: unknown;
       try {
-        await watcher.close();
+        await activeWatcher.close();
         consola.info('Watcher is closed.');
       } catch (error) {
         hasCloseError = true;
@@ -192,8 +251,9 @@ export const generateTypes = async ({
       }
     };
 
-    for (const signal of signals) {
-      process.once(signal, handleSignal);
+    for (const sig of signals) {
+      process.once(sig, handleSignal);
     }
+    signal?.addEventListener('abort', handleSignal, { once: true });
   }
 };

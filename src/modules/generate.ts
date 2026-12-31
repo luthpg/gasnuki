@@ -1,5 +1,6 @@
 import * as crypto from 'node:crypto';
 import * as fs from 'node:fs';
+import { createRequire } from 'node:module';
 import * as path from 'node:path';
 import { consola } from 'consola';
 import {
@@ -32,7 +33,7 @@ import {
   resolveDiagnosticsConfig,
 } from './diagnostics';
 
-// Module-level cache to store hashes and last diagnostics
+// Module-level cache to store hashes, dependency files, and last diagnostics
 const generationCache = new Map<
   string,
   {
@@ -40,6 +41,8 @@ const generationCache = new Map<
     diagnosticsKey: string;
     strictRunTypes: boolean;
     diagnostics: RpcDiagnostic[];
+    dependencyFiles: string[];
+    tsConfigFiles: string[];
   }
 >();
 
@@ -60,11 +63,112 @@ const emitDiagnostics = (
   return errorCount;
 };
 
+const isExistingFile = (filePath: string): boolean => {
+  try {
+    return (
+      fs.existsSync(filePath) &&
+      (typeof fs.statSync !== 'function' || fs.statSync(filePath).isFile())
+    );
+  } catch {
+    return false;
+  }
+};
+
+const resolveTsConfigExtends = (
+  current: string,
+  ext: string,
+): string | undefined => {
+  if (ext.startsWith('.') || path.isAbsolute(ext)) {
+    const resolved = path.isAbsolute(ext)
+      ? path.resolve(ext)
+      : path.resolve(path.dirname(current), ext);
+    const candidates = resolved.endsWith('.json')
+      ? [resolved]
+      : [`${resolved}.json`, resolved, path.join(resolved, 'tsconfig.json')];
+    return candidates.find(isExistingFile);
+  }
+
+  // Package specifier (e.g. "@tsconfig/node22/tsconfig.json" or "my-config")
+  try {
+    const req = createRequire(current);
+    const specifiers = ext.endsWith('.json')
+      ? [ext]
+      : [ext, `${ext}.json`, `${ext}/tsconfig.json`];
+    for (const spec of specifiers) {
+      try {
+        const resolved = req.resolve(spec);
+        if (isExistingFile(resolved)) {
+          return resolved;
+        }
+      } catch {
+        // Try next candidate specifier
+      }
+    }
+  } catch {
+    // Ignore unresolvable package specifiers
+  }
+
+  return undefined;
+};
+
 /**
- * Computes a hash of the source files' content and paths.
+ * Collects existing tsconfig files (and any `extends` chain including relative, absolute, and package specifiers)
+ * along with their read contents to track for cache invalidation.
+ */
+const collectTsConfigChain = (
+  tsConfigPath: string,
+): { files: string[]; contents: Map<string, string> } => {
+  const visited = new Set<string>();
+  const contents = new Map<string, string>();
+  const queue = [path.resolve(tsConfigPath)];
+
+  while (queue.length > 0) {
+    const current = queue.shift();
+    if (!current || visited.has(current)) {
+      continue;
+    }
+    if (!isExistingFile(current)) {
+      continue;
+    }
+    visited.add(current);
+
+    try {
+      const content = fs.readFileSync(current, 'utf-8');
+      contents.set(current, content);
+      const parsed = ts.parseConfigFileTextToJson(current, content);
+      const extendsVal = parsed.config?.extends;
+      const extendsList = Array.isArray(extendsVal)
+        ? extendsVal
+        : typeof extendsVal === 'string'
+          ? [extendsVal]
+          : [];
+      for (const ext of extendsList) {
+        if (typeof ext !== 'string' || ext.length === 0) {
+          continue;
+        }
+        const resolvedExt = resolveTsConfigExtends(current, ext);
+        if (resolvedExt) {
+          queue.push(resolvedExt);
+        }
+      }
+    } catch {
+      // Ignore parse/read errors for tsconfig extends traversal
+    }
+  }
+
+  return {
+    files: [...visited].sort((a, b) => a.localeCompare(b)),
+    contents,
+  };
+};
+
+/**
+ * Computes a hash of the source files' content and paths, plus any extra dependency files.
  */
 const computeSourceHash = (
   sourceFiles: import('ts-morph').SourceFile[],
+  extraFilePaths: readonly string[] = [],
+  inMemoryContents?: ReadonlyMap<string, string>,
 ): string => {
   const hash = crypto.createHash('md5');
   // Sort files by path to ensure deterministic order
@@ -74,8 +178,35 @@ const computeSourceHash = (
 
   for (const file of sortedFiles) {
     hash.update(file.getFilePath());
+    hash.update('\0');
     hash.update(file.getFullText());
+    hash.update('\0');
   }
+
+  if (extraFilePaths.length > 0) {
+    const uniqueExtra = [...new Set(extraFilePaths)].sort((a, b) =>
+      a.localeCompare(b),
+    );
+    hash.update('__DEPS__\0');
+    for (const filePath of uniqueExtra) {
+      hash.update(filePath);
+      hash.update('\0');
+      const snapshotText = inMemoryContents?.get(filePath);
+      if (snapshotText !== undefined) {
+        hash.update(snapshotText);
+      } else if (fs.existsSync(filePath)) {
+        try {
+          hash.update(fs.readFileSync(filePath, 'utf-8'));
+        } catch {
+          hash.update('__UNREADABLE__');
+        }
+      } else {
+        hash.update('__MISSING__');
+      }
+      hash.update('\0');
+    }
+  }
+
   return hash.digest('hex');
 };
 
@@ -232,15 +363,6 @@ const collectReferencedNamesFromCode = (
       if (name != null) {
         valueNames.add(name);
       }
-    } else if (ts.isImportTypeNode(node) && node.qualifier != null) {
-      const name = getLeftmostEntityName(node.qualifier);
-      if (name != null) {
-        if (ts.isQualifiedName(node.qualifier)) {
-          namespaceNames.add(name);
-        } else if (!boundTypeParams.has(name)) {
-          typeNames.add(name);
-        }
-      }
     } else if (ts.isComputedPropertyName(node)) {
       const name = getLeftmostExpressionName(node.expression);
       if (name != null) {
@@ -375,13 +497,121 @@ const findValueDeclaration = (symbol: MorphSymbol): Node | undefined =>
     .getDeclarations()
     .find((d) => ALLOWED_VALUE_DECLARATION_KINDS.includes(d.getKind()));
 
-// Helper to strip import("...") from types and normalize non-standard GAS Date
-const cleanType = (t: string) =>
-  normalizeGasDateTypeText(
-    t
-      .replace(/import\(".*?"\)\.default\./g, '')
-      .replace(/import\(".*?"\)\./g, ''),
+const stripImportTypeQualifiers = (typeText: string): string => {
+  const prefix = 'declare function __gasnukiTemp(...args: any[]): ';
+  const sf = ts.createSourceFile(
+    '__gasnuki_clean_type.ts',
+    `${prefix}${typeText};`,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
   );
+  const ranges: Array<{ start: number; end: number; replacement: string }> = [];
+
+  const visit = (node: ts.Node): void => {
+    if (ts.isImportTypeNode(node) && node.qualifier != null) {
+      let cur: ts.EntityName = node.qualifier;
+      let parent: ts.QualifiedName | null = null;
+      while (ts.isQualifiedName(cur)) {
+        parent = cur;
+        cur = cur.left;
+      }
+      const keepStart =
+        parent != null && ts.isIdentifier(cur) && cur.text === 'default'
+          ? parent.right.getStart(sf)
+          : node.qualifier.getStart(sf);
+      const start = node.getStart(sf) - prefix.length;
+      const end = keepStart - prefix.length;
+      if (start >= 0 && end > start && end <= typeText.length) {
+        ranges.push({
+          start,
+          end,
+          replacement: node.isTypeOf ? 'typeof ' : '',
+        });
+      }
+      if (node.typeArguments) {
+        for (const arg of node.typeArguments) {
+          visit(arg);
+        }
+      }
+      return;
+    }
+    ts.forEachChild(node, visit);
+  };
+
+  visit(sf);
+
+  if (ranges.length === 0) {
+    return typeText;
+  }
+
+  ranges.sort((a, b) => a.start - b.start);
+  let result = '';
+  let last = 0;
+  for (const range of ranges) {
+    if (range.start < last) {
+      continue;
+    }
+    result += typeText.slice(last, range.start) + range.replacement;
+    last = range.end;
+  }
+  result += typeText.slice(last);
+  return result;
+};
+
+// Helper to strip import("...") from types (preserving string literal types) and normalize non-standard GAS Date
+const cleanType = (t: string) =>
+  normalizeGasDateTypeText(stripImportTypeQualifiers(t));
+
+const parseTopLevelTypeNode = (typeText: string): ts.TypeNode | null => {
+  const sf = ts.createSourceFile(
+    '__gasnuki_type_check.ts',
+    `type __T = ${typeText};`,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.TS,
+  );
+  const stmt = sf.statements[0];
+  if (stmt && ts.isTypeAliasDeclaration(stmt)) {
+    return stmt.type;
+  }
+  return null;
+};
+
+const hasTopLevelUndefined = (typeText: string): boolean => {
+  const typeNode = parseTopLevelTypeNode(typeText);
+  if (!typeNode) {
+    return false;
+  }
+  if (
+    typeNode.kind === ts.SyntaxKind.UndefinedKeyword ||
+    typeNode.kind === ts.SyntaxKind.AnyKeyword ||
+    typeNode.kind === ts.SyntaxKind.UnknownKeyword
+  ) {
+    return true;
+  }
+  if (ts.isUnionTypeNode(typeNode)) {
+    return typeNode.types.some(
+      (member) =>
+        member.kind === ts.SyntaxKind.UndefinedKeyword ||
+        member.kind === ts.SyntaxKind.AnyKeyword ||
+        member.kind === ts.SyntaxKind.UnknownKeyword,
+    );
+  }
+  return false;
+};
+
+const needsParensInUnion = (typeText: string): boolean => {
+  const typeNode = parseTopLevelTypeNode(typeText);
+  if (!typeNode) {
+    return false;
+  }
+  return (
+    ts.isFunctionTypeNode(typeNode) ||
+    ts.isConstructorTypeNode(typeNode) ||
+    ts.isConditionalTypeNode(typeNode)
+  );
+};
 
 const simplifyType = (type: Type, node: Node): string | null => {
   const aliasSymbol = type.getAliasSymbol();
@@ -452,33 +682,152 @@ const getInterfaceMethodDefinition_ = (
       ? `<${typeParameters.map(formatTypeParameter).join(', ')}>`
       : '';
 
-  const cleanedParameters = node
-    .getParameters()
-    .map((param) => {
-      const paramName = param.getName();
+  const collectBindingIdentifierNames = (bindingNode: Node): string[] => {
+    const names: string[] = [];
+    for (const elem of bindingNode.getDescendantsOfKind(
+      SyntaxKind.BindingElement,
+    )) {
+      const elemName = elem.getNameNode();
+      if (Node.isIdentifier(elemName)) {
+        names.push(elemName.getText());
+      }
+    }
+    return names;
+  };
+
+  const collectSignatureValueNames = (typeText: string): Set<string> =>
+    collectReferencedNamesFromCode(`type __GasnukiSig = ${typeText};`)
+      .valueNames;
+
+  const params = node.getParameters();
+  const returnTypeNode = node.getReturnTypeNode();
+  const inferredReturnType = node.getReturnType();
+
+  const usedParamNames = new Set<string>();
+  for (const p of params) {
+    const pNameNode = p.getNameNode();
+    if (Node.isIdentifier(pNameNode)) {
+      usedParamNames.add(p.getName());
+    } else {
+      for (const bindingName of collectBindingIdentifierNames(pNameNode)) {
+        usedParamNames.add(bindingName);
+      }
+    }
+    const rawParamType =
+      p.getTypeNode()?.getText() ?? p.getType().getText(node) ?? 'any';
+    for (const vName of collectSignatureValueNames(cleanType(rawParamType))) {
+      usedParamNames.add(vName);
+    }
+  }
+  if (typeParamsString.length > 0) {
+    for (const vName of collectReferencedNamesFromCode(
+      `type __GasnukiSig${typeParamsString} = unknown;`,
+    ).valueNames) {
+      usedParamNames.add(vName);
+    }
+  }
+  const rawReturnTypeForCollision =
+    returnTypeNode?.getText() ??
+    (inferredReturnType.isVoid() ? 'void' : inferredReturnType.getText(node));
+  for (const vName of collectSignatureValueNames(
+    cleanType(rawReturnTypeForCollision),
+  )) {
+    usedParamNames.add(vName);
+  }
+
+  const allocateSyntheticParamName = (index: number): string => {
+    let candidate = `arg${index}`;
+    let suffix = 1;
+    while (usedParamNames.has(candidate)) {
+      candidate = `arg${index}_${suffix++}`;
+    }
+    usedParamNames.add(candidate);
+    return candidate;
+  };
+
+  const droppedBindingNames = new Set<string>();
+  const referencesDroppedBinding = (typeText: string): boolean => {
+    if (droppedBindingNames.size === 0) {
+      return false;
+    }
+    const referencedValues = collectSignatureValueNames(typeText);
+    for (const vName of referencedValues) {
+      if (droppedBindingNames.has(vName)) {
+        return true;
+      }
+    }
+    return false;
+  };
+
+  const cleanedParameters = params
+    .map((param, index) => {
+      const nameNode = param.getNameNode();
+      const isOptional = param.hasQuestionToken() || param.hasInitializer();
+      let paramName: string;
+      if (Node.isIdentifier(nameNode)) {
+        paramName = param.getName();
+      } else if (!param.isRestParameter() && isOptional) {
+        for (const bindingName of collectBindingIdentifierNames(nameNode)) {
+          droppedBindingNames.add(bindingName);
+        }
+        paramName = allocateSyntheticParamName(index);
+      } else {
+        paramName = param.getName();
+      }
+
+      const rawParamTypeNodeText = param.getTypeNode()?.getText();
       let type =
-        param.getTypeNode()?.getText() ??
-        param.getType().getText(node) ??
-        'any';
+        rawParamTypeNodeText != null &&
+        !referencesDroppedBinding(rawParamTypeNodeText)
+          ? rawParamTypeNodeText
+          : (param.getType().getText(node) ?? 'any');
 
       const simplified = simplifyType(param.getType(), node);
       if (simplified) {
         type = simplified;
       }
 
-      const questionToken = param.hasQuestionToken() ? '?' : '';
-      return `${paramName}${questionToken}: ${cleanType(type)}`;
+      const cleaned = cleanType(type);
+
+      if (param.isRestParameter()) {
+        return `...${paramName}: ${cleaned}`;
+      }
+
+      if (!isOptional) {
+        return `${paramName}: ${cleaned}`;
+      }
+
+      const hasFollowingRequired = params
+        .slice(index + 1)
+        .some(
+          (p) =>
+            !p.isRestParameter() &&
+            !p.hasQuestionToken() &&
+            !p.hasInitializer(),
+        );
+
+      if (hasFollowingRequired) {
+        const unionType = hasTopLevelUndefined(cleaned)
+          ? cleaned
+          : needsParensInUnion(cleaned)
+            ? `(${cleaned}) | undefined`
+            : `${cleaned} | undefined`;
+        return `${paramName}: ${unionType}`;
+      }
+
+      return `${paramName}?: ${cleaned}`;
     })
     .join(', ');
 
-  const returnTypeNode = node.getReturnTypeNode();
   let returnType: string;
-  const inferredReturnType = node.getReturnType();
 
   const simplifiedReturn = simplifyType(inferredReturnType, node);
   if (simplifiedReturn) {
     returnType = simplifiedReturn;
-  } else if (returnTypeNode != null) {
+  } else if (
+    returnTypeNode != null &&
+    !referencesDroppedBinding(returnTypeNode.getText())
+  ) {
     returnType = returnTypeNode.getText();
   } else {
     if (inferredReturnType.isVoid()) {
@@ -521,19 +870,14 @@ export const SIMPLE_TRIGGER_FUNCTION_NAMES = [
   'doPost',
 ];
 
-/**
- * Caches package.json contents to avoid redundant file system reads.
- */
-const packageJsonCache = new Map<
-  string,
-  { path: string; content: any } | null
->();
+type PackageJsonCache = Map<string, { path: string; content: any } | null>;
 
 /**
  * Finds the closest package.json starting from the given directory and traversing up.
  */
 const findPackageJson_ = (
   startDir: string,
+  packageJsonCache: PackageJsonCache,
 ): { path: string; content: any } | null => {
   let currentDir = startDir;
   while (true) {
@@ -628,8 +972,11 @@ const extractExportTypePath_ = (node: unknown): string | null => {
  * Resolves the module specifier for a given file path within node_modules.
  * Uses package.json 'exports' if available, otherwise falls back to 'types'/'typings' or package name.
  */
-const resolveNodeModuleSpecifier_ = (filePath: string): string | null => {
-  const pkg = findPackageJson_(path.dirname(filePath));
+const resolveNodeModuleSpecifier_ = (
+  filePath: string,
+  packageJsonCache: PackageJsonCache,
+): string | null => {
+  const pkg = findPackageJson_(path.dirname(filePath), packageJsonCache);
   if (!pkg) return null;
 
   let packageName = pkg.content.name;
@@ -691,6 +1038,7 @@ export const generateAppsScriptTypes = async ({
   strict = false,
   strictRunTypes = true,
   check = false,
+  onDependenciesResolved,
 }: Omit<GenerateOptions, 'watch'> & {
   projectInstance?: Project;
   cache?: boolean;
@@ -704,10 +1052,12 @@ export const generateAppsScriptTypes = async ({
    */
   strictRunTypes?: boolean;
   check?: boolean;
-}) => {
+  onDependenciesResolved?: (dependencyFiles: string[]) => void;
+}): Promise<void> => {
   const absoluteSrcDir = path.resolve(projectPath, srcDir);
   const absoluteOutDir = path.resolve(projectPath, outDir);
   const absoluteOutputFile = path.resolve(absoluteOutDir, outputFile);
+  const packageJsonCache: PackageJsonCache = new Map();
   const diagnosticsKey = JSON.stringify(
     resolveDiagnosticsConfig(diagnostics, strict),
   );
@@ -718,10 +1068,28 @@ export const generateAppsScriptTypes = async ({
     consola.info(`  Output File: ${absoluteOutputFile}`);
   }
 
+  if (!projectInstance) {
+    if (!fs.existsSync(absoluteSrcDir)) {
+      throw new Error(
+        `Source directory '${absoluteSrcDir}' does not exist. Check your 'srcDir' option.`,
+      );
+    }
+    if (!fs.statSync(absoluteSrcDir).isDirectory()) {
+      throw new Error(
+        `Source path '${absoluteSrcDir}' is not a directory. Check your 'srcDir' option.`,
+      );
+    }
+  }
+
   let tsConfigFilePath = path.resolve(projectPath, 'tsconfig.json');
   if (fs.existsSync(path.resolve(projectPath, 'tsconfig.app.json'))) {
     tsConfigFilePath = path.resolve(projectPath, 'tsconfig.app.json');
   }
+
+  const tsConfigChain = projectInstance
+    ? { files: [] as string[], contents: new Map<string, string>() }
+    : collectTsConfigChain(tsConfigFilePath);
+  const tsConfigFiles = tsConfigChain.files;
 
   const project =
     projectInstance ??
@@ -743,34 +1111,52 @@ export const generateAppsScriptTypes = async ({
     consola.info(`Found ${sourceFiles.length} source file(s).`);
   }
 
-  const currentHash = cache || check ? computeSourceHash(sourceFiles) : '';
+  if (!projectInstance && sourceFiles.length === 0) {
+    throw new Error(
+      `No TypeScript source files (**/*.ts) found in '${absoluteSrcDir}'. Check your 'srcDir' option.`,
+    );
+  }
+
   const cacheKey = absoluteOutputFile;
+  const previousCache = generationCache.get(cacheKey);
 
   if (cache && !check) {
-    const cached = generationCache.get(cacheKey);
-    if (
-      cached &&
-      cached.hash === currentHash &&
-      cached.diagnosticsKey === diagnosticsKey &&
-      cached.strictRunTypes === strictRunTypes &&
-      fs.existsSync(absoluteOutputFile)
-    ) {
-      const cachedErrorCount = emitDiagnostics(cached.diagnostics, projectPath);
-      if (cachedErrorCount > 0) {
-        consola.error(
-          `[gasnuki] RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+    const cached = previousCache;
+    if (cached) {
+      const sameTsConfigs =
+        cached.tsConfigFiles.length === tsConfigFiles.length &&
+        cached.tsConfigFiles.every((file, idx) => file === tsConfigFiles[idx]);
+      const currentHash = sameTsConfigs
+        ? computeSourceHash(sourceFiles, cached.dependencyFiles)
+        : '';
+      if (
+        sameTsConfigs &&
+        cached.hash === currentHash &&
+        cached.diagnosticsKey === diagnosticsKey &&
+        cached.strictRunTypes === strictRunTypes &&
+        fs.existsSync(absoluteOutputFile)
+      ) {
+        onDependenciesResolved?.(cached.dependencyFiles);
+        const cachedErrorCount = emitDiagnostics(
+          cached.diagnostics,
+          projectPath,
         );
-        throw new GasnukiValidationError(
-          `RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
-          'diagnostics',
-        );
+        if (cachedErrorCount > 0) {
+          consola.error(
+            `[gasnuki] RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+          );
+          throw new GasnukiValidationError(
+            `RPC boundary diagnostics failed with ${cachedErrorCount} error(s).`,
+            'diagnostics',
+          );
+        }
+        if (!quiet) {
+          consola.success(
+            `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
+          );
+        }
+        return;
       }
-      if (!quiet) {
-        consola.success(
-          `Skipping generation: Source files have not changed (Hash: ${currentHash.slice(0, 8)}).`,
-        );
-      }
-      return;
     }
   }
 
@@ -839,7 +1225,7 @@ export const generateAppsScriptTypes = async ({
     }
 
     if (sourceFilePath.includes('node_modules')) {
-      return resolveNodeModuleSpecifier_(sourceFilePath);
+      return resolveNodeModuleSpecifier_(sourceFilePath, packageJsonCache);
     }
 
     let modulePath = path
@@ -863,7 +1249,7 @@ export const generateAppsScriptTypes = async ({
     modulePath: string,
   ): SourceFile => {
     const declPath = declarationFile.getFilePath();
-    const pkg = findPackageJson_(path.dirname(declPath));
+    const pkg = findPackageJson_(path.dirname(declPath), packageJsonCache);
     if (!pkg || typeof pkg.content?.name !== 'string') {
       return declarationFile;
     }
@@ -1560,6 +1946,7 @@ export const generateAppsScriptTypes = async ({
   const collectSymbolsFromSyntaxNode = (
     rootNode: Node,
     targetSets: Set<MorphSymbol>[],
+    includeImportTypes = false,
   ) => {
     const typeRefs = [
       ...(Node.isTypeReference(rootNode) ? [rootNode] : []),
@@ -1607,6 +1994,45 @@ export const generateAppsScriptTypes = async ({
         exprNode = exprNode.getExpression();
       }
       collectReferencedSymbolFromIdentifier(exprNode, targetSets, true);
+    }
+
+    if (includeImportTypes) {
+      const importTypes = [
+        ...(rootNode.getKind() === SyntaxKind.ImportType ? [rootNode] : []),
+        ...rootNode.getDescendantsOfKind(SyntaxKind.ImportType),
+      ];
+      for (const importType of importTypes) {
+        if (!Node.isImportTypeNode(importType)) {
+          continue;
+        }
+        const qualifier = importType.getQualifier();
+        if (!qualifier) {
+          continue;
+        }
+        let targetNameNode: Node = qualifier;
+        while (Node.isQualifiedName(targetNameNode)) {
+          const left = targetNameNode.getLeft();
+          if (Node.isIdentifier(left) && left.getText() === 'default') {
+            targetNameNode = targetNameNode.getRight();
+            break;
+          }
+          targetNameNode = left;
+        }
+        const sym =
+          targetNameNode.getSymbol() ??
+          importType.getType().getAliasSymbol() ??
+          importType.getType().getSymbol();
+        if (!sym) {
+          continue;
+        }
+        const aliased = sym.getAliasedSymbol() ?? sym;
+        if (importType.isTypeOf()) {
+          externalValueQuerySymbols.add(aliased);
+        }
+        for (const targetSet of targetSets) {
+          targetSet.add(aliased);
+        }
+      }
     }
   };
 
@@ -1781,10 +2207,11 @@ export const generateAppsScriptTypes = async ({
       );
 
       for (const typeParam of funcTypeParams) {
-        collectSymbolsFromSyntaxNode(typeParam, [
-          syntaxFunctionSignatureSymbols,
-          syntaxSymbolsToProcess,
-        ]);
+        collectSymbolsFromSyntaxNode(
+          typeParam,
+          [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+          true,
+        );
       }
 
       const parameters = func.getParameters();
@@ -1792,10 +2219,11 @@ export const generateAppsScriptTypes = async ({
         const paramTypeNode = param.getTypeNode();
         const paramType = param.getType();
         if (paramTypeNode != null) {
-          collectSymbolsFromSyntaxNode(paramTypeNode, [
-            syntaxFunctionSignatureSymbols,
-            syntaxSymbolsToProcess,
-          ]);
+          collectSymbolsFromSyntaxNode(
+            paramTypeNode,
+            [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+            true,
+          );
         } else {
           collectAliasedImportsForInferredText(
             funcSourceFile,
@@ -1811,10 +2239,11 @@ export const generateAppsScriptTypes = async ({
       const returnTypeNode = func.getReturnTypeNode();
       const returnType = func.getReturnType();
       if (returnTypeNode != null) {
-        collectSymbolsFromSyntaxNode(returnTypeNode, [
-          syntaxFunctionSignatureSymbols,
-          syntaxSymbolsToProcess,
-        ]);
+        collectSymbolsFromSyntaxNode(
+          returnTypeNode,
+          [syntaxFunctionSignatureSymbols, syntaxSymbolsToProcess],
+          true,
+        );
       } else if (!returnType.isVoid()) {
         collectAliasedImportsForInferredText(
           funcSourceFile,
@@ -2139,6 +2568,66 @@ export const generateAppsScriptTypes = async ({
   );
 
   let checkFailed = false;
+  const normalizePathForCompare = (filePath: string): string => {
+    const resolved = path.resolve(filePath);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  const normalizedOutputFile = normalizePathForCompare(absoluteOutputFile);
+  const dependencyFileSet = new Set<string>(tsConfigFiles);
+  const dependencyContents = new Map<string, string>(tsConfigChain.contents);
+  if (!projectInstance) {
+    const seenPaths = new Set<string>();
+    const recordDependency = (sfPath: string, text: string) => {
+      if (
+        seenPaths.has(sfPath) ||
+        isInsideSrcDir(sfPath) ||
+        isBuiltInLibFile(sfPath) ||
+        sfPath.includes('node_modules')
+      ) {
+        return;
+      }
+      seenPaths.add(sfPath);
+      const resolvedPath = path.resolve(sfPath);
+      if (normalizePathForCompare(resolvedPath) === normalizedOutputFile) {
+        return;
+      }
+      if (fs.existsSync(resolvedPath)) {
+        dependencyFileSet.add(resolvedPath);
+        if (!dependencyContents.has(resolvedPath)) {
+          dependencyContents.set(resolvedPath, text);
+        }
+      }
+    };
+    for (const sf of project.getProgram().compilerObject.getSourceFiles()) {
+      recordDependency(sf.fileName, sf.getFullText());
+    }
+    for (const sf of project.getSourceFiles()) {
+      recordDependency(sf.getFilePath(), sf.getFullText());
+    }
+    if (previousCache) {
+      for (const prevDep of previousCache.dependencyFiles) {
+        const resolvedPrev = path.resolve(prevDep);
+        if (
+          dependencyFileSet.has(resolvedPrev) ||
+          isInsideSrcDir(resolvedPrev) ||
+          isBuiltInLibFile(resolvedPrev) ||
+          resolvedPrev.includes('node_modules') ||
+          normalizePathForCompare(resolvedPrev) === normalizedOutputFile
+        ) {
+          continue;
+        }
+        if (!fs.existsSync(resolvedPrev)) {
+          dependencyFileSet.add(resolvedPrev);
+          dependencyContents.set(resolvedPrev, '__MISSING__');
+        }
+      }
+    }
+  }
+  const dependencyFiles = [...dependencyFileSet].sort((a, b) =>
+    a.localeCompare(b),
+  );
+  onDependenciesResolved?.(dependencyFiles);
+
   if (check) {
     // Verify existing file without modifying disk or cache
     const normalizeEol = (s: string) => s.replace(/\r\n/g, '\n');
@@ -2186,11 +2675,18 @@ export const generateAppsScriptTypes = async ({
     }
 
     if (cache) {
+      const finalHash = computeSourceHash(
+        sourceFiles,
+        dependencyFiles,
+        dependencyContents,
+      );
       generationCache.set(cacheKey, {
-        hash: currentHash,
+        hash: finalHash,
         diagnosticsKey,
         strictRunTypes,
         diagnostics: boundaryDiagnostics,
+        dependencyFiles,
+        tsConfigFiles,
       });
     } else {
       generationCache.delete(cacheKey);

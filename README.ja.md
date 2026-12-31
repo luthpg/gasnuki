@@ -120,7 +120,9 @@ google.script.run
 
 ### サーバーサイド関数の型定義を自動生成
 
-`gasnuki`コマンドを実行すると、指定されたApps Scriptプロジェクト内の `.ts` ファイルを解析し、公開されているすべてのサーバーサイド関数のシグネチャを抽出します。そして、クライアントサイドの`google.script.run`から安全に呼び出せる型定義ファイルを生成します。
+`gasnuki`コマンドを実行すると、指定された `srcDir`（既定: `server`）配下の `**/*.ts` ファイル（`**/*.{test,spec}.ts` を除く）を解析し、公開されているすべてのサーバーサイド関数のシグネチャ（残余引数・デフォルト引数を含む）を抽出して型定義ファイルを生成します。`srcDir` が存在しない場合や対象 `.ts` ファイルが 0 件の場合は、既存の出力ファイルを上書きせず明示的なエラーで終了します。
+
+> **注意（実 GAS 環境でのトップレベル `function` 宣言）:** 実 Google Apps Script（`google.script.run`）はトップレベルの `function` 宣言（例: `export function myFunc() {}`）のみをクライアントへ公開します。`gasnuki` はトップレベルの `const fn = () => {}` からも型抽出できますが、`google.script.run` から直接呼び出す関数は `function` 宣言で定義するか、ビルド時にトップレベル関数宣言へ変換する構成を推奨します。
 
 ### PromiseベースのモダンなAPIラッパー
 
@@ -277,6 +279,8 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 });
 ```
 
+> **補足（`parseJson: true` 既定シリアライザによる素文字列の変換とフォールバック契約）:** `serializer` 未指定で `parseJson: true` を有効にした場合、サーバー関数が返す素の文字列であっても有効な JSON 表現（`"123"`, `"true"`, `"null"`, `"[1,2]"` 等）は自動的にパース・変換されます。デシリアライズに失敗した場合は例外を投げず元の文字列をそのまま返すフォールバック仕様です。素文字列の意図しない変換を防ぎたい場合は、`canParse` でエンベロープを判別する `taggedSerializer` を使用してください。
+
 > **補足（`parseJson: true` 時に復元済みオブジェクトを返すモックについて）:** `mockupFunctions` の型定義では、シリアライズ済みの `JsonString<T>` と復元済みオブジェクト（`UnwrapJson<R>`）の両方を戻り値として許容しています。ただし `validateBoundary` はデシリアライズ前の生戻り値を検査するため、本番 GAS 関数がシリアライズ済み文字列を返していても、モックが `Date` 等を含む復元済みオブジェクトを直接返すと警告が出ます（`'error'` 時は reject）。本番と同じ通信形式で検証したい場合は、モックでも設定したシリアライザ（既定は `serialize()`、`serializer: taggedSerializer` やカスタムシリアライザ指定時はその `serialize()`）でシリアライズした値を返し、手軽な復元済みオブジェクト返却のまま警告を止めたい場合は `validateBoundary: 'off'` を指定してください。
 
 #### 双方向（引数＋戻り値）シリアライズパターン
@@ -422,6 +426,8 @@ const user = await gas.getUser(1);
        process.exit(1);
      }
      ```
+
+- **動作要件・サポート方針**: Node.js `>=22.12.0` およびオプショナルな `vite` `^7 || ^8` をサポートします（CI では Node.js 24/26 および Vite 8 で継続検証し、下限バージョンは互換サポート方針としています）。
 
 ## コントリビュート
 

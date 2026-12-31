@@ -120,7 +120,9 @@ google.script.run
 
 ### Automatic Type Generation for Server Functions
 
-Running the `gasnuki` command parses the `.ts` files in your Apps Script project, extracts the signatures of all your published server-side functions, and generates a type definition file. This file makes your functions safely callable from the client-side `google.script.run`.
+Running the `gasnuki` command parses `**/*.ts` files (excluding `**/*.{test,spec}.ts`) under your configured `srcDir` (default: `server`), extracts the signatures of all your published server-side functions (including rest parameters and default parameters), and generates a type definition file. If `srcDir` does not exist or contains no matching `.ts` files, `gasnuki` exits with an error without overwriting an existing output file.
+
+> **Note (Top-level function declarations in Apps Script):** Real Google Apps Script (`google.script.run`) only exposes top-level `function` declarations (e.g., `export function myFunc() {}`) to the client. While `gasnuki` can extract types from top-level `const fn = () => {}` arrow functions, prefer `function` declarations (or a build plugin that emits top-level `function` declarations) for server functions invoked via `google.script.run`.
 
 ### Modern, Promise-Based API Wrapper
 
@@ -277,6 +279,8 @@ export const gas = getPromisedServerScripts<ServerScripts>({
 });
 ```
 
+> **Note (`parseJson: true` with plain strings & fallback behavior):** With the default serializer (`parseJson: true` without `serializer`), any plain string returned by a server function that is valid JSON (such as `"123"`, `"true"`, `"null"`, or `"[1,2]"`) is automatically parsed into its JSON value. If parsing fails, `gasnuki` falls back to returning the original raw string without throwing. To avoid unintended conversion of plain strings, use `taggedSerializer` (which checks its envelope via `canParse`).
+
 > **Note (`parseJson: true` with deserialized mock return values):** `mockupFunctions` allows returning either a serialized `JsonString<T>` or an already-deserialized value (`UnwrapJson<R>`). Because `validateBoundary` inspects the raw mock return value before deserialization, returning an already-deserialized object containing `Date`, `Map`, `Set`, or `BigInt` will trigger a warning (or reject in `'error'` mode) even when the real GAS function returns a serialized string. Return a value serialized with the configured serializer (e.g., `serialize(...)` by default, or `taggedSerializer.serialize(...)` / your custom serializer's `serialize(...)` when `serializer` is set) from the mock to test the production wire format, or set `validateBoundary: 'off'` if you prefer returning deserialized objects directly in local mocks.
 
 #### Bidirectional Serialization (Arguments + Return Values)
@@ -422,6 +426,8 @@ See [CHANGELOG.md](https://github.com/luthpg/gasnuki/blob/main/CHANGELOG.md) for
        process.exit(1);
      }
      ```
+
+- **Runtime & Compatibility**: Supports Node.js `>=22.12.0` and optional `vite` `^7 || ^8` (continuously verified in CI on Node.js 24/26 and Vite 8; lower bounds are maintained under compatibility support).
 
 ## Contributing
 

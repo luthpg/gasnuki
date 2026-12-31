@@ -7,13 +7,13 @@
 Node.js 上で型定義生成および設定定義を行うメインエントリポイント。
 
 - `generateTypes(options: GenerateOptions): Promise<void>`
-  - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean; onWatchCloseError?: (error: unknown) => void | Promise<void> }`
-  - `watch: false` 時は純粋な `Promise<void>` として成功時に解決し、生成・検証失敗時（`GasnukiValidationError`・予期せぬ例外）は `process.exit()` を呼ばず reject する。`watch: true` 時は `watch && check` 併用や同期的な監視起動例外は reject する一方、初期生成・再生成時のエラーおよび非同期 watcher `error` イベントは内部でログ出力して監視を継続し、監視・シグナル登録後に解決する。`SIGINT`/`SIGTERM` 受信時は `watcher.close()` を 1 回だけ実行して抑止リスナを解除し（`process.exit()` は呼ばない）、`watcher.close()` 失敗時は `onWatchCloseError` で通知する（コールバック例外も内部捕捉、CLI 層は `process.exitCode = 1` を設定）。
+  - `GenerateOptions`: `{ project: string; srcDir: string; outDir: string; outputFile: string; watch: boolean; cache?: boolean; diagnostics?: DiagnosticsOption; strict?: boolean; strictRunTypes?: boolean; check?: boolean; onWatchCloseError?: (error: unknown) => void | Promise<void>; signal?: AbortSignal }`
+  - `watch: false` 時は純粋な `Promise<void>` として成功時に解決し、生成・検証失敗時（`GasnukiValidationError`・`srcDir` 不存在/対象 `.ts` 0 件エラー・予期せぬ例外）は `process.exit()` を呼ばず reject する。`watch: true` 時は `watch && check` 併用や同期的な監視起動例外は reject する一方、初期生成・再生成時のエラーおよび非同期 watcher `error` イベントは内部でログ出力して監視を継続し、監視・シグナル登録後に解決する。連続イベント時は内部キューで再生成を直列化し、参照された外部共有型・`tsconfig` も監視対象へ追加する。`SIGINT`/`SIGTERM` または `signal`（`AbortSignal`）受信時は `watcher.close()` を 1 回だけ実行してリスナを解除し（`process.exit()` は呼ばない）、`watcher.close()` 失敗時は `onWatchCloseError` で通知する（コールバック例外も内部捕捉、CLI 層は `process.exitCode = 1` を設定）。
   - `strictRunTypes` の既定値は `true`（`v1.0.0` で既定化。`_AppsScriptRun` から `[key: string]` を除外。`false` 明示時のみ互換用の任意キー型を出力）。
 - `defineConfig(config: UserConfig): UserConfig`
-  - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check' | 'onWatchCloseError'>>`
-  - `gasnuki.config.{ts,mts,cts,js,mjs,cjs}` 用の型安全ヘルパー。
-- 再エクスポート: `GasnukiValidationError`, `DiagnosticRuleId`, `DiagnosticSerializerKind`, `DiagnosticSeverity`, `DiagnosticsConfig`, `DiagnosticsOption`, `RpcDiagnostic`。
+  - `UserConfig = Partial<Omit<GenerateOptions, 'watch' | 'project' | 'check' | 'onWatchCloseError' | 'signal'>>`
+  - `gasnuki.config.{ts,mts,cts,js,mjs,cjs}` 用の型安全ヘルパー。`loadConfig` は default export が非プレーンオブジェクト（`undefined`/`null`/配列/プリミティブ等）の場合に `{}` へ正規化する。
+- 再エクスポート: `GasnukiValidationError`, `ValidationErrorKind`, `DiagnosticRuleId`, `DiagnosticSerializerKind`, `DiagnosticSeverity`, `DiagnosticsConfig`, `DiagnosticsOption`, `RpcDiagnostic`。
 
 ## 2. `@ciderjs/gasnuki/promise`（`src/promise.ts`）
 
@@ -21,14 +21,14 @@ GAS クライアント（ブラウザ）向けの `google.script.run` Promise �
 
 - `getPromisedServerScripts<T>(options?: GetPromisedServerScriptsOptions<T, IsJson>): Promised<T> | PromisedWithJson<T>`
   - `mockupFunctions?: PartialScriptType<T>`（デフォルト `{}`。`parseJson: true` または `serializer` 指定時は戻り値として `JsonString<U>` と生値 `U` の両方を許容）
-  - `parseJson?: boolean`（デフォルト `false`。`serializer` 指定時は明示的に `false` でない限り自動で有効化。受信文字列に対し `serializer.canParse` が `false` ならパースせず、パース失敗時は元文字列を返却）
+  - `parseJson?: boolean`（デフォルト `false`。`serializer` 指定時は明示的に `false` でない限り自動で有効化。既定シリアライザでは `JSON.parse` に成功する素文字列（`"123"`, `"true"`, `"null"` 等）も自動変換され、素文字列の誤変換を避けたい場合は `canParse` を備えた `taggedSerializer` を使用する。受信文字列に対し `serializer.canParse` が `false` ならパースせず、`tryDeserialize` でパース失敗時は例外を投げず元文字列をそのまま返却するフォールバック契約）
   - `serializer?: JsonCodec`（任意のカスタムシリアライザ。`taggedSerializer` / `createSerializer(superjson)` / `superjson` / `devalue` 等を注入可能）
   - `strictMock?: boolean`（デフォルト `true`。`false` 時は未定義モック呼び出し時に警告ログを出して `undefined` を返す async 関数へフォールバック）
   - `validateBoundary?: boolean | 'off' | 'warn' | 'error'`（デフォルト `'warn'`。`mockupFunctions` 実行時のみ引数・デシリアライズ前の生戻り値の GAS 境界違反を検知し、本番 `google.script.run` 実行時は動作しない。`'error'` 時は `TypeError` で Promise を reject。`parseJson: true` 時に復元済みオブジェクト（`Date` 等）を直接返すモックでも警告／reject 対象となるため、通信形式で検証する場合はモックも設定済みのシリアライザ（既定は `serialize()`、`serializer: taggedSerializer` やカスタムシリアライザ指定時はその `serialize()`）でシリアライズした値を返し、抑制したい場合は `'off'` を指定）
   - `onBoundaryViolation?: (violation: MockBoundaryViolation) => void`（違反検知時のカスタムハンドラ。`'warn'` モードでは既定の `console.warn` の代わりに呼ばれる）
   - **挙動契約**:
     - `google.script.run` が存在しない環境では `mockupFunctions` を使用。
-    - `google.script.run` が存在する環境では常に実 GAS 関数を呼び出し、存在しないメソッド名は `Error(\`Method ${method} not found in AppsScript.\`)` をスロー。
+    - `google.script.run` が存在する環境では常に実 GAS 関数を呼び出し、存在しないメソッド名は `Error(\`Method ${method} not found in AppsScript.\`)` をスロー。ただし `.then` アクセスは thenable 判定を安全に通過させるため `undefined` を返す（`strictMock: false` モック環境でも同様）。
 - 公開型: `Promised<T>`, `PromisedWithJson<T>`, `PartialScriptType<T>`, `PartialScriptTypeWithJson<T>`, `GetPromisedServerScriptsOptions<T, IsJson>`, `MockBoundaryCheckMode`, `MockBoundaryViolationDirection`, `MockBoundaryViolation`, `JsonCodec`, `JsonString<T>`, `TypedSerializer`。
 
 ## 3. `@ciderjs/gasnuki/json`（`src/json.ts`）

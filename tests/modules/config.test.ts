@@ -234,4 +234,26 @@ describe('loadConfig', () => {
       expect.any(SyntaxError),
     );
   });
+
+  it.each([
+    ['undefined', undefined],
+    ['null', null],
+    ['array', ['a', 'b']],
+    ['string', 'invalid'],
+    ['number', 42],
+    ['boolean', true],
+  ])(
+    'default export が非プレーンオブジェクト（%s）の場合は {} に正規化する',
+    async (_label, invalidExport) => {
+      const { existsSync } = await import('node:fs');
+      const { createJiti } = await import('jiti');
+
+      (existsSync as any).mockReturnValueOnce(true);
+      const importMock = vi.fn(() => Promise.resolve(invalidExport));
+      (createJiti as any).mockReturnValue({ import: importMock });
+
+      const config = await loadConfig('/project');
+      expect(config).toEqual({});
+    },
+  );
 });

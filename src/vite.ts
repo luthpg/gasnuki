@@ -26,10 +26,44 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
   const buildMode: GasnukiViteBuildMode = options?.build ?? true;
   let projectRoot: string;
   let isBuildCommand = false;
-  let gasnukiOptions: Omit<GenerateOptions, 'watch' | 'project' | 'check'>;
+  let gasnukiOptions: Omit<
+    GenerateOptions,
+    'watch' | 'project' | 'check' | 'onWatchCloseError' | 'signal'
+  >;
+  let activeServer: ViteDevServer | null = null;
+  const trackedDependencyFiles = new Set<string>();
 
-  // Debounce mechanism to prevent rapid-fire regeneration
+  const normalizeWatchPath = (filePath: string): string => {
+    const resolved = path.resolve(filePath).replace(/\\/g, '/');
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+
+  const syncWatchedDependencies = (dependencyFiles?: readonly string[]) => {
+    if (!dependencyFiles) {
+      return;
+    }
+    const newlyTracked: string[] = [];
+    for (const depFile of dependencyFiles) {
+      const key = normalizeWatchPath(depFile);
+      if (!trackedDependencyFiles.has(key)) {
+        trackedDependencyFiles.add(key);
+        newlyTracked.push(depFile);
+      }
+    }
+    if (
+      newlyTracked.length > 0 &&
+      activeServer &&
+      typeof activeServer.watcher.add === 'function'
+    ) {
+      activeServer.watcher.add(newlyTracked);
+    }
+  };
+
+  // Debounce + serialization mechanism to prevent rapid-fire or overlapping regeneration
   let debounceTimer: NodeJS.Timeout | null = null;
+  let isRunning = false;
+  let pendingTrigger: { triggeredBy?: string } | null = null;
+
   const debounce = (func: () => void, timeout = 300) => {
     if (debounceTimer) {
       clearTimeout(debounceTimer);
@@ -37,22 +71,46 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
     debounceTimer = setTimeout(func, timeout);
   };
 
-  const runGeneration = (triggeredBy?: string) => {
-    debounce(async () => {
-      const reason = triggeredBy ? ` (triggered by: ${triggeredBy})` : '';
-      console.log('');
-      try {
-        await generateAppsScriptTypes({
-          ...gasnukiOptions,
-          project: projectRoot,
-          quiet: true,
-        });
-        consola.success(`[gasnuki] Generated AppsScript types${reason}.`);
-      } catch (e) {
-        consola.error(
-          `[gasnuki] Type generation failed: ${(e as Error).message}`,
-        );
+  const executeGeneration = async (triggeredBy?: string) => {
+    const reason = triggeredBy ? ` (triggered by: ${triggeredBy})` : '';
+    console.log('');
+    try {
+      await generateAppsScriptTypes({
+        ...gasnukiOptions,
+        project: projectRoot,
+        quiet: true,
+        onDependenciesResolved: syncWatchedDependencies,
+      });
+      consola.success(`[gasnuki] Generated AppsScript types${reason}.`);
+    } catch (e) {
+      consola.error(
+        `[gasnuki] Type generation failed: ${(e as Error).message}`,
+      );
+    }
+  };
+
+  const runSerializedGeneration = async (triggeredBy?: string) => {
+    if (isRunning) {
+      pendingTrigger = { triggeredBy };
+      return;
+    }
+    isRunning = true;
+    try {
+      await executeGeneration(triggeredBy);
+      while (pendingTrigger) {
+        const next = pendingTrigger;
+        pendingTrigger = null;
+        await executeGeneration(next.triggeredBy);
       }
+    } finally {
+      isRunning = false;
+    }
+  };
+
+  const runGeneration = (triggeredBy?: string) => {
+    debounce(() => {
+      debounceTimer = null;
+      void runSerializedGeneration(triggeredBy);
     });
   };
 
@@ -91,7 +149,15 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
     },
 
     async configureServer(server: ViteDevServer) {
-      // Watch for config file changes to reload options
+      activeServer = server;
+      server.httpServer?.once('close', () => {
+        if (debounceTimer) {
+          clearTimeout(debounceTimer);
+          debounceTimer = null;
+        }
+      });
+
+      // Watch for config file, source directory, and tracked external dependency changes
       server.watcher.on('all', async (_event, filePath) => {
         const fileName = path.basename(filePath);
         if (fileName.startsWith('gasnuki.config.')) {
@@ -106,7 +172,10 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
         const targetDir = path.resolve(projectRoot, gasnukiOptions.srcDir);
         const relativePath = path.relative(targetDir, filePath);
 
-        if (!relativePath.startsWith('..') && relativePath !== '..') {
+        if (
+          (!relativePath.startsWith('..') && relativePath !== '..') ||
+          trackedDependencyFiles.has(normalizeWatchPath(filePath))
+        ) {
           runGeneration(path.relative(projectRoot, filePath));
         }
       });
@@ -141,12 +210,14 @@ export function gasnuki(options?: GasnukiViteOptions): Plugin {
       fileConfig = await loadConfig(projectRoot);
     }
     const { build: _build, ...pluginOptions } = options ?? {};
-    const defaultOptions: Omit<GenerateOptions, 'watch' | 'project' | 'check'> =
-      {
-        srcDir: 'server',
-        outDir: 'types',
-        outputFile: 'appsscript.ts',
-      };
+    const defaultOptions: Omit<
+      GenerateOptions,
+      'watch' | 'project' | 'check' | 'onWatchCloseError' | 'signal'
+    > = {
+      srcDir: 'server',
+      outDir: 'types',
+      outputFile: 'appsscript.ts',
+    };
     gasnukiOptions = {
       ...defaultOptions,
       ...fileConfig,

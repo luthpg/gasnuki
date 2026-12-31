@@ -35,13 +35,18 @@
   },
   "overrides": [
     {
-      "includes": [".bin/typedef/*", "src/promise.ts"],
+      "includes": [".bin/typedef/*"],
       "linter": {
         "enabled": false
       }
     },
     {
-      "includes": ["types/**/*", ".bin/typedef/**/*", "tests/**/*"],
+      "includes": [
+        "src/promise.ts",
+        "types/**/*",
+        ".bin/typedef/**/*",
+        "tests/**/*"
+      ],
       "linter": {
         "rules": {
           "suspicious": {

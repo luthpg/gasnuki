@@ -8,7 +8,7 @@
 
 ### `exports` で ESM/CJS 共通の `.d.ts` を指定する（`attw` 失敗）
 - **NG**: `"type": "module"` のないパッケージの `exports` で `"types": "./dist/index.d.ts"` を ESM/CJS 共通指定にする。
-- **OK**: `unbuild`（`declaration: 'compatible'`）が出力する `.d.mts` / `.d.cts` を使い、`"import": { "types": "./dist/xxx.d.mts", "default": "./dist/xxx.mjs" }` と `"require": { "types": "./dist/xxx.d.cts", "default": "./dist/xxx.cjs" }` を分離し、`types` を先頭に置く。
+- **OK**: `tsdown`（`format: ['esm', 'cjs']`, `fixedExtension: true`, `dts: true`）が出力する `.d.mts` / `.d.cts` を使い、`"import": { "types": "./dist/xxx.d.mts", "default": "./dist/xxx.mjs" }` と `"require": { "types": "./dist/xxx.d.cts", "default": "./dist/xxx.cjs" }` を分離し、`types` を先頭に置く。
 - **理由**: `moduleResolution: "node16"` / `"nodenext"` の ESM 環境で `.d.ts` が CJS 型と誤認され、型解決エラーやデフォルトエクスポート不整合が起きるため。
 - **参照**: `package.json`, `tsdown.config.ts`
 
@@ -24,11 +24,11 @@
 - **理由**: フロントエンド（GAS クライアント）のバンドルに Node.js 専用モジュールや `ts-morph` が混入し、ビルド失敗やバンドル肥大化を招くため。
 - **参照**: `src/promise.ts`, `src/json.ts`
 
-### `sideEffects` 未設定と Rollup の transitive import 巻き上げ
-- **NG**: `package.json` に `"sideEffects"` を設定せず、Rollup のデフォルトで `dist/index.mjs` 先頭に bare `import 'ts-morph'` を出力させる。
-- **OK**: `package.json` に `"sideEffects": ["./dist/cli.mjs", "./dist/cli.cjs"]` を指定し、`tsdown.config.ts` に `rollup.output.hoistTransitiveImports: false` を設定する。
-- **理由**: ライブラリサブパスの Tree-shaking を正しく有効化し、不要な副作用 import を防ぐため。
-- **参照**: `package.json`, `tsdown.config.ts`
+### `sideEffects` 未設定と不要な副作用 import の混入
+- **NG**: `package.json` に `"sideEffects"` を設定しない、または `biome.json` で `src/promise.ts` の linter を全無効化する。
+- **OK**: `package.json` に `"sideEffects": ["./dist/cli.mjs", "./dist/cli.cjs"]` を指定し、`biome.json` では `src/promise.ts` に対し必要な `suspicious/noExplicitAny` のみ無効化する。
+- **理由**: ライブラリサブパスの Tree-shaking を正しく有効化し、`src/promise.ts` にも Biome の推奨リント規則を適用し続けるため。
+- **参照**: `package.json`, `tsdown.config.ts`, `biome.json`
 
 ### `peerDependencies` の `vite` を必須扱いにする
 - **NG**: `peerDependencies` に `vite` を置いたまま `peerDependenciesMeta` を書かない。
