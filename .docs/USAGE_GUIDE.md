@@ -295,7 +295,7 @@ const res = await gas.searchEvents(
 
 #### `google.script.run` 実機境界仕様（非対称シリアライズ・エラー伝播・`<form>` 特例）
 
-GAS 本番環境の `google.script.run` は、クライアントからサーバーへの引数渡しと、サーバーからクライアントへの戻り値返却で挙動が非対称です（2026-12-30 実機検証）。`strictRunTypes`（既定 `true`）による呼び出し保護に加え、`Date` を含む JSON 互換データには標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp` / `BigInt` / `NaN` / `Infinity` / `-0` の厳密な保持には `taggedSerializer`（または対応するカスタムシリアライザ）を利用してください（標準 `serialize()` は `JSON.stringify` を使うため `undefined` プロパティを省略し、`Map` / `Set` / `RegExp` は `{}` になります）。
+GAS 本番環境の `google.script.run` は、クライアントからサーバーへの引数渡しと、サーバーからクライアントへの戻り値返却で挙動が非対称です（2026-12-30 実機検証）。`strictRunTypes`（既定 `true`）による呼び出し保護に加え、`Date` を含む JSON 互換データには標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp`（`source` と `flags` を復元、`lastIndex` は `0` にリセット） / `BigInt` / `NaN` / `Infinity` / `-0` の保持には `taggedSerializer`（または対応するカスタムシリアライザ）を利用してください（標準 `serialize()` は `JSON.stringify` を使うため `undefined` プロパティを省略し、`Map` / `Set` / `RegExp` は `{}` になります）。
 
 | 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
 | --- | --- | --- |

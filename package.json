@@ -1,6 +1,6 @@
 {
   "name": "@ciderjs/gasnuki",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Type definitions and utilities for Google Apps Script client-side API",
   "main": "dist/index.cjs",
   "module": "dist/index.mjs",
