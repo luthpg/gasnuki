@@ -2,7 +2,7 @@
 
 [![README-ja](https://img.shields.io/badge/日本語-blue?logo=ReadMe)](./README.ja.md)
 [![Docs](https://img.shields.io/badge/Docs-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.84%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.81%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -305,7 +305,7 @@ const result = await gas.searchEvents(
 
 #### Real `google.script.run` Boundary Behavior & Caveats
 
-Production `google.script.run` applies asymmetric serialization between arguments (Client → Server) and return values (Server → Client). Rely on `strictRunTypes` (default `true`) for signature safety; use standard `serialize()` / `deserialize()` for JSON-compatible payloads with `Date` recovery, and use `taggedSerializer` (or a compatible custom serializer) whenever you need to preserve `undefined` object properties, `Map`, `Set`, `RegExp`, `BigInt`, `NaN`/`Infinity`, or `-0` (standard `serialize()` relies on `JSON.stringify`, so it omits `undefined` keys and turns `Map`/`Set`/`RegExp` into `{}`):
+Production `google.script.run` applies asymmetric serialization between arguments (Client → Server) and return values (Server → Client). Rely on `strictRunTypes` (default `true`) for signature safety; use standard `serialize()` / `deserialize()` for JSON-compatible payloads with `Date` recovery, and use `taggedSerializer` (or a compatible custom serializer) whenever you need to preserve `undefined` object properties, `Map`, `Set`, `RegExp` (`source` and `flags`; `lastIndex` resets to `0`), `BigInt`, `NaN`/`Infinity`, or `-0` (standard `serialize()` relies on `JSON.stringify`, so it omits `undefined` keys and turns `Map`/`Set`/`RegExp` into `{}`):
 
 | Value / Type | Client → Server (Arguments) | Server → Client (Return Value) |
 | --- | --- | --- |

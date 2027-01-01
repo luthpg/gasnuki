@@ -2,7 +2,7 @@
 
 [![README-en](https://img.shields.io/badge/English-blue?logo=ReadMe)](./README.md)
 [![Docs](https://img.shields.io/badge/公式ドキュメント-ciderlabs.link-blue?logo=ReadMe)](https://ciderlabs.link/docs/gasnuki/)
-[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.84%25-brightgreen)](https://github.com/luthpg/gasnuki)
+[![Test Coverage](https://img.shields.io/badge/test%20coverage-91.81%25-brightgreen)](https://github.com/luthpg/gasnuki)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![npm version](https://img.shields.io/npm/v/@ciderjs/gasnuki.svg)](https://www.npmjs.com/package/@ciderjs/gasnuki)
 [![NPM Downloads](https://img.shields.io/npm/dw/@ciderjs/gasnuki)](https://www.npmjs.com/package/@ciderjs/gasnuki)
@@ -305,7 +305,7 @@ const result = await gas.searchEvents(
 
 #### 実機 `google.script.run` の境界仕様と制約
 
-本番 GAS の `google.script.run` では、引数（Client → Server）と戻り値（Server → Client）で非対称なシリアライズ変換が発生します。既定有効の `strictRunTypes` による呼び出し型チェックとあわせ、`Date` を含む JSON 互換データの往復には標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp` / `BigInt` / `NaN` / `Infinity` / `-0` の厳密な保持には `taggedSerializer`（または対応するカスタムシリアライザ）を使用してください（標準 `serialize()` は `JSON.stringify` ベースのため `undefined` キーを削除し、`Map` / `Set` / `RegExp` は `{}` になります）。
+本番 GAS の `google.script.run` では、引数（Client → Server）と戻り値（Server → Client）で非対称なシリアライズ変換が発生します。既定有効の `strictRunTypes` による呼び出し型チェックとあわせ、`Date` を含む JSON 互換データの往復には標準の `serialize()` / `deserialize()` を、オブジェクト内の `undefined` プロパティや `Map` / `Set` / `RegExp`（`source` と `flags` を復元、`lastIndex` は `0` にリセット） / `BigInt` / `NaN` / `Infinity` / `-0` の保持には `taggedSerializer`（または対応するカスタムシリアライザ）を使用してください（標準 `serialize()` は `JSON.stringify` ベースのため `undefined` キーを削除し、`Map` / `Set` / `RegExp` は `{}` になります）。
 
 | 値 / 型 | Client → Server（引数） | Server → Client（戻り値） |
 | --- | --- | --- |
